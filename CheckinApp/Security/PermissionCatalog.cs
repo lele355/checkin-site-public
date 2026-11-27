@@ -15,6 +15,7 @@ public static class PermissionCatalog
         new("memo.use",        "memo",      "使用备忘便签（M4 启用）"),
         new("admin.users",     "admin",     "用户管理（建号/重置密码/启停）"),
         new("admin.roles",     "admin",     "角色管理（自定义角色与权限）"),
+        new("admin.data",      "admin",     "全用户全数据读写（API Key 管理员通道，慎授权）"),
         // ---------- M5 生活模块群 ----------
         new("habits.use",      "habits",      "习惯打卡（习惯定义与每日打卡）"),
         new("courses.use",     "courses",     "课程表（周视图课程管理）"),
@@ -52,6 +53,12 @@ public static class PermissionCatalog
     /// <summary>「情侣」内置角色 = 普通默认包 + 情侣空间 + 经期助手（给伴侣账号用）</summary>
     public static readonly string[] CoupleRoleExtras = ["couples.view", "period.use"];
 
+    /// <summary>
+    /// 敏感数据范围（API Key 勾选界面单独分组，必须显式勾选）：
+    /// 情侣互见 / 经期 / 邮件内容 / 健康数据 —— 都是「给出去要掂量一下」的类别。
+    /// </summary>
+    public static readonly string[] SensitivePerms = ["couples.view", "period.use", "email.use", "health.use"];
+
     /// <summary>模块中文名（权限分组勾选 UI 用）</summary>
     public static readonly Dictionary<string, string> ModuleLabels = new()
     {
@@ -85,6 +92,7 @@ public static class PermissionCatalog
         ["memo.use"]        = "备忘",
         ["admin.users"]     = "用户管理",
         ["admin.roles"]     = "角色管理",
+        ["admin.data"]      = "全量数据",
         ["habits.use"]      = "打卡",
         ["courses.use"]     = "课程表",
         ["anniversary.use"] = "纪念日",

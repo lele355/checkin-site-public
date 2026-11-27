@@ -19,14 +19,23 @@ public record MeProfileFormVm(string Username, string DisplayName, string Email,
 /// <summary>修改密码表单的共享 VM</summary>
 public record MePasswordFormVm(string? Error = null, string OldPassword = "", string NewPassword = "", string ConfirmPassword = "");
 
+/// <summary>API 密钥：数据范围勾选分组（常规按模块 / 敏感单独一组）</summary>
+public record KeyScopeGroup(string Label, List<(string Code, string Label, bool Sensitive)> Perms);
+
+/// <summary>API 密钥列表行 VM（不含哈希，永不含明文）</summary>
+public record ApiKeyRowVm(
+    int Id, string Name, string Access, bool IsAdmin, List<string> ScopeLabels,
+    DateTime CreatedAt, DateTime? LastUsedAt, bool Revoked);
+
 /// <summary>
 /// 个人主页 —— 看的（头像/资料/加入时间/数据概览）+ 改的（昵称/邮箱/签名/密码）+ 测试数据开关。
 /// 只允许改自己的资料；UserId 一律取当前登录身份，不接受表单传入（防越权改别人）。
 /// </summary>
-public class MeModel(AppDbContext db, CurrentUser me) : PageModel
+public class MeModel(AppDbContext db, CurrentUser me, ApiKeyService apiKeys) : PageModel
 {
     private readonly AppDbContext _db = db;
     private readonly CurrentUser _me = me;
+    private readonly ApiKeyService _apiKeys = apiKeys;
 
     // ---------- 资料编辑绑定 ----------
     [BindProperty] public string DisplayName { get; set; } = "";
@@ -47,6 +56,20 @@ public class MeModel(AppDbContext db, CurrentUser me) : PageModel
     public bool CanUsePeriod { get; private set; }
     public List<MeStat> Stats { get; private set; } = [];
     public int SampleRows { get; private set; }
+
+    // ---------- API 密钥 ----------
+    [BindProperty] public string KeyName { get; set; } = "";
+    [BindProperty] public string KeyAccess { get; set; } = "read";
+    [BindProperty] public string[] KeyModules { get; set; } = [];
+    [BindProperty] public bool KeyIsAdmin { get; set; }
+
+    public List<ApiKeyRowVm> ApiKeys { get; private set; } = [];
+    public List<KeyScopeGroup> KeyScopeGroups { get; private set; } = [];
+    /// <summary>可创建管理员全数据 Key（持有 admin.data 才行）</summary>
+    public bool CanAdminKey { get; private set; }
+    /// <summary>刚生成的明文 Key（TempData 一次性透传，展示后即丢）</summary>
+    public string? NewKeyPlain { get; private set; }
+    public string? NewKeyName { get; private set; }
     /// <summary>头像字：取显示名的第一个「字」（emoji/生僻字也不会被劈成半个）</summary>
     public string Avatar =>
         string.IsNullOrWhiteSpace(DisplayName) ? "我" : StringInfo.GetNextTextElement(DisplayName.Trim());
@@ -65,6 +88,7 @@ public class MeModel(AppDbContext db, CurrentUser me) : PageModel
         CanUsePeriod = _me.Has("period.use");
         Stats = await BuildStatsAsync(uid);
         SampleRows = SampleData.Count(_db, uid);
+        LoadApiKeys(uid);
         return Page();
     }
 
@@ -160,6 +184,98 @@ public class MeModel(AppDbContext db, CurrentUser me) : PageModel
             ? $"已清除 {removed} 条测试数据。"
             : "没有找到测试数据。";
         return RedirectToPage();
+    }
+
+    /// <summary>
+    /// 生成 API 密钥：范围勾选 ∩ 本人角色权限（防表单伪造越权）；明文经 TempData 一次性透传。
+    /// 管理员 Key 仅限持有 admin.data 的账号，创建即 readwrite + 全范围。
+    /// </summary>
+    public IActionResult OnPostKeyCreateAsync()
+    {
+        if (_me.UserId is not int uid) return RedirectToPage("/Login");
+
+        var name = (KeyName ?? "").Trim();
+        if (name.Length == 0)
+        {
+            TempData["Err"] = "给这枚 Key 起个名字吧。";
+            return RedirectToPage();
+        }
+
+        var isAdmin = KeyIsAdmin && _me.Has("admin.data");
+        var mine = _me.PermissionCodes();
+        var mods = isAdmin
+            ? new List<string>()
+            : KeyModules.Where(mine.Contains).Distinct().ToList();
+
+        if (!isAdmin && mods.Count == 0)
+        {
+            TempData["Err"] = "至少勾选一项数据范围。";
+            return RedirectToPage();
+        }
+
+        var (key, row) = _apiKeys.Issue(uid, name, KeyAccess, mods, isAdmin);
+        TempData["Ok"] = "Key 已生成，明文只显示这一次，请立刻复制保存。";
+        TempData["ApiKeyNew"] = key;
+        TempData["ApiKeyNewName"] = row.Name;
+        return RedirectToPage();
+    }
+
+    /// <summary>吊销一枚自己的 Key（即刻失效）。</summary>
+    public IActionResult OnPostKeyRevokeAsync(int id)
+    {
+        if (_me.UserId is not int uid) return RedirectToPage("/Login");
+        TempData["Ok"] = _apiKeys.Revoke(id, uid) ? "已吊销。" : "没找到这枚 Key。";
+        return RedirectToPage();
+    }
+
+    /// <summary>Key 列表 + 范围勾选分组（常规按模块、敏感单独一组；admin.* 不进普通范围，管理员走 KeyIsAdmin）。</summary>
+    private void LoadApiKeys(int uid)
+    {
+        NewKeyPlain = TempData["ApiKeyNew"] as string;
+        NewKeyName = TempData["ApiKeyNewName"] as string;
+        CanAdminKey = _me.Has("admin.data");
+
+        var mine = _me.PermissionCodes();
+        var sensitive = PermissionCatalog.SensitivePerms.ToHashSet();
+
+        var rows = _apiKeys.ListForUser(uid);
+        ApiKeys = rows.Select(k =>
+        {
+            var codes = k.IsAdmin ? ["admin.data"] : ApiKeyService.ParseModules(k.Modules);
+            var labels = codes
+                .Select(c => PermissionCatalog.PermLabels.TryGetValue(c, out var l) ? l : c)
+                .ToList();
+            return new ApiKeyRowVm(
+                k.Id, k.Name, k.Access, k.IsAdmin, labels,
+                SiteClock.ToLocal(k.CreatedAt),
+                k.LastUsedAt is { } t ? SiteClock.ToLocal(t) : null,
+                k.Revoked);
+        }).ToList();
+
+        // 勾选范围 = 本人权限 − admin.*（管理员能力只走 KeyIsAdmin 通道）
+        // − games/calc/ai（对局、计算器、AI 对话不是「数据」，且 AI 套娃调 AI 没有意义）
+        var grantable = mine
+            .Where(c => !c.StartsWith("admin.") && !c.StartsWith("games.") && c != "calc.use" && c != "ai.use")
+            .ToList();
+
+        KeyScopeGroups =
+        [
+            .. grantable
+                .Where(c => !sensitive.Contains(c))
+                .GroupBy(c => c.Split('.')[0])
+                .OrderBy(g => g.Key)
+                .Select(g => new KeyScopeGroup(
+                    PermissionCatalog.ModuleLabels.TryGetValue(g.Key, out var ml) ? ml : g.Key,
+                    g.Select(c => (c, PermLabel(c), false)).ToList())),
+            new KeyScopeGroup("敏感数据",
+                PermissionCatalog.SensitivePerms
+                    .Where(mine.Contains)
+                    .Select(c => (c, PermLabel(c), true)).ToList()),
+        ];
+        KeyScopeGroups.RemoveAll(g => g.Perms.Count == 0);
+
+        static string PermLabel(string code) =>
+            PermissionCatalog.PermLabels.TryGetValue(code, out var l) ? l : code;
     }
 
     /// <summary>数据概览：只统计当前用户有权限的模块（没权限的格子不出现，免得点进去被挡）。</summary>

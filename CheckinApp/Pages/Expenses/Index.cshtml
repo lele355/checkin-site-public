@@ -376,14 +376,28 @@ else
                 var total = rows.reduce(function (s, r) { return s + (parseFloat(r.dataset.amt) || 0); }, 0);
                 if (total <= 0) { pieBox.innerHTML = '<p class="hint">没有数据。</p>'; return; }
                 var colors = ['#4f6df5', '#e8833a', '#2e9e6b', '#c0529e', '#d4a017', '#5aa9c9', '#a0522d', '#7c8ba1'];
-                var stops = [], acc = 0;
+                var esc = function (s) {
+                    return String(s).replace(/[&<>"]/g, function (c) {
+                        return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c];
+                    });
+                };
+                var stops = [], acc = 0, legend = '';
                 rows.forEach(function (r, i) {
-                    var pct = (parseFloat(r.dataset.amt) || 0) / total * 100;
-                    stops.push(colors[i % colors.length] + ' ' + acc.toFixed(2) + '% ' + (acc + pct).toFixed(2) + '%');
+                    var amt = parseFloat(r.dataset.amt) || 0;
+                    var pct = amt / total * 100;
+                    var col = colors[i % colors.length];
+                    stops.push(col + ' ' + acc.toFixed(2) + '% ' + (acc + pct).toFixed(2) + '%');
                     acc += pct;
+                    // 图注：色块 + 分类名 + 占比（没图注就不知道哪块是哪类）
+                    legend += '<div class="pie-leg">' +
+                        '<span class="pie-dot" style="background:' + col + ';"></span>' +
+                        '<span class="pie-name">' + esc(r.dataset.cat || '') + '</span>' +
+                        '<span class="pie-pct">' + pct.toFixed(0) + '%</span>' +
+                        '</div>';
                 });
-                pieBox.innerHTML = '<div style="display:flex;justify-content:center;padding:8px 0;">' +
-                    '<div style="width:150px;height:150px;border-radius:50%;background:conic-gradient(' + stops.join(',') + ');"></div></div>';
+                pieBox.innerHTML =
+                    '<div class="pie-wrap"><div class="pie-circle" style="background:conic-gradient(' + stops.join(',') + ');"></div></div>' +
+                    '<div class="pie-legend">' + legend + '</div>';
             }
             pieBtn.addEventListener('click', function () {
                 pieMode = !pieMode;

@@ -33,6 +33,9 @@ public partial class AppDbContext : DbContext
     public DbSet<AiUsageDaily> AiUsageDailies => Set<AiUsageDaily>();
     /// <summary>App 接口令牌（Bearer），见 Models/ApiToken.cs</summary>
     public DbSet<ApiToken> ApiTokens => Set<ApiToken>();
+
+    /// <summary>外部集成 API Key（MCP/脚本），见 Models/ApiKey.cs</summary>
+    public DbSet<ApiKey> ApiKeys => Set<ApiKey>();
     /// <summary>通知设置（本地提醒），一人一行</summary>
     public DbSet<NotifySetting> NotifySettings => Set<NotifySetting>();
     /// <summary>小游戏对局房间（五子棋），一行一盘</summary>
@@ -206,6 +209,14 @@ public partial class AppDbContext : DbContext
         {
             // 一天一条手填（再填覆盖）
             e.HasIndex(x => new { x.UserId, x.Date }).IsUnique();
+            e.HasOne(x => x.User).WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        m.Entity<ApiKey>(e =>
+        {
+            // 校验按哈希精确命中；列表按人取
+            e.HasIndex(x => x.TokenHash).IsUnique();
+            e.HasIndex(x => x.UserId);
             e.HasOne(x => x.User).WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
         });
 

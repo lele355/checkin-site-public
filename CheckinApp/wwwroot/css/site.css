@@ -1129,6 +1129,27 @@ body {
   transition: width .25s ease;
 }
 
+/* ---------- 分类饼图（含图注） ---------- */
+.pie-wrap { display: flex; justify-content: center; padding: 10px 0 2px; }
+.pie-circle {
+  width: 150px; height: 150px; border-radius: 50%;
+  box-shadow: inset 0 0 0 1px var(--bg-soft, rgba(0,0,0,.06));
+}
+.pie-legend {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+  gap: 6px 22px; margin-top: 12px;
+}
+.pie-leg {
+  display: flex; align-items: center; gap: 6px; min-width: 0;
+  font-size: .8rem; color: var(--text-sub);
+}
+.pie-dot { width: 9px; height: 9px; border-radius: 2px; flex: none; }
+.pie-name {
+  color: var(--text); font-weight: 500; min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.pie-pct { flex: none; font-variant-numeric: tabular-nums; color: var(--text-weak, var(--text-sub)); }
+
 /* 统计页：数据标签统一比 .mini 更实（原来用 --text-weak 太淡，读数费劲） */
 .stat-chips { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
 .hm-legend {
@@ -2654,3 +2675,46 @@ html.is-native main.content { -webkit-overflow-scrolling: touch; }
 .done-btn:hover { background:rgba(34,160,90,.12); color:#22a05a; }
 .done-btn:active { transform:scale(.9); }
 .done-btn.on { color:#22a05a; background:rgba(34,160,90,.18); }
+
+/* ---------- 健康（六指标 + 详情） ---------- */
+.hl-head { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; }
+.hl-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(238px,1fr)); gap:10px; margin-top:12px; }
+.hl-card {
+  display:block; text-decoration:none; color:inherit;
+  padding:13px 14px; border-radius:var(--radius-in-card);
+  background:var(--bg-soft, rgba(0,0,0,.03));
+  border:1px solid transparent; transition:border-color .15s ease, background .15s ease;
+}
+.hl-card:hover { border-color:var(--accent-strong, #0F6E56); background:var(--accent-soft, rgba(15,110,86,.08)); }
+.hl-k { display:flex; align-items:center; gap:6px; font-size:.74rem; color:var(--text-sub); }
+.hl-k svg { width:14px; height:14px; }
+.hl-v {
+  margin-top:7px; font-size:1.55rem; font-weight:700; color:var(--text);
+  font-variant-numeric:tabular-nums; line-height:1.1;
+}
+.hl-v small { font-size:.72rem; font-weight:400; color:var(--text-sub); margin-left:3px; }
+.hl-sub { margin-top:3px; font-size:.72rem; color:var(--text-weak, var(--text-sub)); }
+
+.hl-big { font-size:2.4rem; font-weight:700; color:var(--accent-strong, #0F6E56); font-variant-numeric:tabular-nums; line-height:1.1; }
+.hl-big small { font-size:.85rem; font-weight:400; color:var(--text-sub); margin-left:4px; }
+.hl-row3 { display:flex; gap:16px; margin-top:14px; flex-wrap:wrap; }
+.hl-row3 > div { flex:1; min-width:78px; }
+.hl-row3 .k { font-size:.72rem; color:var(--text-sub); }
+.hl-row3 .v { font-size:1rem; font-weight:600; margin-top:2px; font-variant-numeric:tabular-nums; }
+
+.hl-day { display:flex; align-items:center; gap:8px; padding:5px 0; font-size:.8rem; }
+.hl-day .d { width:46px; flex:none; color:var(--text-weak, var(--text-sub)); font-size:.75rem; }
+.hl-day .bar { flex:1; height:6px; border-radius:3px; background:var(--bg-soft, rgba(0,0,0,.06)); overflow:hidden; }
+.hl-day .bar i { display:block; height:100%; border-radius:3px; background:var(--accent-soft, #9ec9bb); }
+.hl-day.today .bar i { background:var(--accent-strong, #0F6E56); }
+.hl-day .n { width:60px; flex:none; text-align:right; font-variant-numeric:tabular-nums; }
+.hl-day .m { width:58px; flex:none; text-align:right; color:var(--text-weak, var(--text-sub)); font-size:.72rem; }
+
+.hl-curve { width:100%; height:130px; display:block; }
+.hl-empty { padding:20px 0; text-align:center; color:var(--text-sub); font-size:.82rem; }
+
+.hl-stack { display:flex; height:12px; border-radius:6px; overflow:hidden; background:var(--bg-soft, rgba(0,0,0,.06)); margin-top:12px; }
+.hl-stack i { display:block; height:100%; }
+.hl-legend2 { display:flex; flex-wrap:wrap; gap:6px 16px; margin-top:10px; font-size:.76rem; color:var(--text-sub); }
+.hl-legend2 span { display:inline-flex; align-items:center; gap:5px; }
+.hl-legend2 b { width:9px; height:9px; border-radius:2px; display:inline-block; flex:none; }

@@ -141,6 +141,8 @@ builder.Services.AddSingleton<LoginRateLimiter>();
 
 // App 接口令牌（Bearer）：与网站 Cookie 认证并行的第二条通道
 builder.Services.AddScoped<CheckinApp.Security.ApiTokenService>();
+// 外部集成 API Key（MCP/脚本）：带范围声明的最小授权凭证（2026-11-27）
+builder.Services.AddScoped<CheckinApp.Security.ApiKeyService>();
 
 // ---------- 注册防护 ----------
 // 邀请码 + 一次性表单令牌 + 填写时长校验（见 Services/RegistrationGuard.cs）。
@@ -287,5 +289,7 @@ CheckinApp.Api.HealthApi.Map(app);   // 健康数据（小米手环云端同步�
 CheckinApp.Api.AdminApi.Map(app);
 CheckinApp.Api.NotifyApi.Map(app);
 CheckinApp.Api.GamesApi.Map(app);
+CheckinApp.Api.McpApi.Map(app);   // MCP 外部集成（API Key + 工具目录，2026-11-27）
+CheckinApp.Api.KeysApi.Map(app);  // API 密钥自助管理（App「我的」用，2026-11-27）
 
 app.Run();

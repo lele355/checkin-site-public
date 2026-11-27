@@ -2,99 +2,354 @@
 @model CheckinApp.Pages.Health.IndexModel
 @{
     ViewData["Title"] = "健康";
+    var t = Model.Today;
+    var byDay = Model.Days.ToDictionary(d => d.Date.Date);
+    var days14 = Enumerable.Range(0, 14).Select(i => CheckinApp.Services.SiteClock.Today.AddDays(-i)).ToList();
 }
-<div class="card">
-    <div class="page-head">
-        <h2>健康</h2>
-        <div>
+
+@if (Model.Kind is null)
+{
+    <div class="card">
+        <div class="hl-head">
+            <h2 style="margin:0;">健康</h2>
             <form method="post" asp-page-handler="Sync" class="inline-form" style="margin:0;">
                 <button class="btn secondary" type="submit">手动同步</button>
             </form>
         </div>
-    </div>
-    @if (Model.Note is not null)
-    {
-        <p class="hint">@Model.Note</p>
-    }
-</div>
-
-@if (Model.QrPng is not null)
-{
-    <div class="card" style="text-align:center;">
-        <h2>绑定小米账号</h2>
-        <img src="data:image/png;base64,@Model.QrPng" width="220" height="220" alt="绑定二维码" />
-        <p class="hint">用「米家」App 扫码确认登录</p>
-        <script>
-            (function () {
-                var id = @Model.QrBindingId;
-                var n = 0;
-                var t = setInterval(function () {
-                    if (++n > 90) { clearInterval(t); return; }
-                    fetch('/api/v1/health/bindings/' + id + '/status', { credentials: 'same-origin' })
-                        .then(function (r) { return r.json(); })
-                        .then(function (j) {
-                            if (j.data && j.data.status === 'active') { clearInterval(t); location.href = '/Health?note=' + encodeURIComponent('绑定成功'); }
-                            if (j.data && (j.data.status === 'expired' || j.data.status === 'failed')) { clearInterval(t); location.href = '/Health?note=' + encodeURIComponent('二维码已过期'); }
-                        })
-                        .catch(function () { });
-                }, 2000);
-            })();
-        </script>
-    </div>
-}
-
-<div class="card">
-    <h2>绑定</h2>
-    @if (Model.Bindings.Count == 0)
-    {
-        <p class="hint">还没有绑定</p>
-    }
-    else
-    {
-        @foreach (var b in Model.Bindings)
+        @if (Model.Note is not null)
         {
-            <div class="row-item">
-                <div style="flex:1;min-width:0;">
-                    <div>@(string.IsNullOrEmpty(b.DisplayName) ? "绑定 " + b.Id : b.DisplayName)</div>
-                    <div class="hint">
-                        @b.OwnerName@((b.OwnerName.Length > 0 && b.MiUserId.Length > 0) ? " · " : "")@b.MiUserId ·
-                        @(b.Status == "active" ? "已连接" : b.Status)
-                    </div>
-                </div>
-                <form method="post" asp-page-handler="Unbind" onsubmit="return confirm('解绑后该绑定的日汇总会一并删除，确定？');" style="margin:0;">
-                    <input type="hidden" name="id" value="@b.Id" />
-                    <button class="btn secondary" type="submit">解绑</button>
-                </form>
-            </div>
+            <p class="hint">@Model.Note</p>
         }
-    }
-    <form method="post" asp-page-handler="StartBind" style="margin-top:10px;">
-        <button class="btn" type="submit">＋ 绑定小米账号</button>
-    </form>
-</div>
+    </div>
 
-<div class="card">
-    <h2>今日</h2>
-    @if (Model.Today.Count == 0)
+    @if (Model.QrPng is not null)
     {
-        <p class="hint">今天还没有数据</p>
+        <div class="card" style="text-align:center;">
+            <h2>绑定小米账号</h2>
+            <img src="data:image/png;base64,@Model.QrPng" width="220" height="220" alt="绑定二维码" />
+            <p class="hint">用「米家」App 扫码确认登录</p>
+            <script>
+                (function () {
+                    var id = @Model.QrBindingId;
+                    var n = 0;
+                    var t2 = setInterval(function () {
+                        if (++n > 90) { clearInterval(t2); return; }
+                        fetch('/api/v1/health/bindings/' + id + '/status', { credentials: 'same-origin' })
+                            .then(function (r) { return r.json(); })
+                            .then(function (j) {
+                                if (j.data && j.data.status === 'active') { clearInterval(t2); location.href = '/Health?note=' + encodeURIComponent('绑定成功'); }
+                                if (j.data && (j.data.status === 'expired' || j.data.status === 'failed')) { clearInterval(t2); location.href = '/Health?note=' + encodeURIComponent('二维码已过期'); }
+                            })
+                            .catch(function () { });
+                    }, 2000);
+                })();
+            </script>
+        </div>
     }
-    else
-    {
-        <div class="bar-list">
-            @foreach (var d in Model.Today)
+
+    <div class="card">
+        <h2>今日</h2>
+        @if (t is null)
+        {
+            <p class="hint">今天还没有数据</p>
+        }
+        <div class="hl-grid">
+            <a class="hl-card" href="/Health?kind=steps">
+                <div class="hl-k">@Html.Raw(CheckinApp.Ui.Icons.Svg("pulse", 14)) 步数</div>
+                <div class="hl-v">@(t?.Steps.ToString("N0") ?? "—")<small>步</small></div>
+                <div class="hl-sub">@(t is null ? "暂无" : $"{t.Km:0.00} km · {t.Kcal} kcal")</div>
+            </a>
+            <a class="hl-card" href="/Health?kind=sleep">
+                <div class="hl-k">@Html.Raw(CheckinApp.Ui.Icons.Svg("clock", 14)) 睡眠</div>
+                <div class="hl-v">@(t is null ? "—" : (t.SleepMin / 60).ToString())<small>@(t is null ? "" : $"时 {t.SleepMin % 60} 分")</small></div>
+                <div class="hl-sub">@(t?.SleepStart is null ? "暂无" : $"{t.SleepStart} → {t.SleepEnd}")</div>
+            </a>
+            <a class="hl-card" href="/Health?kind=hr">
+                <div class="hl-k">@Html.Raw(CheckinApp.Ui.Icons.Svg("heart", 14)) 心率</div>
+                <div class="hl-v">@(t is null || t.HrAvg <= 0 ? "—" : ((int)t.HrAvg).ToString())<small>bpm</small></div>
+                <div class="hl-sub">@(t is null || t.HrResting <= 0 ? "暂无" : $"静息 {(int)t.HrResting}")</div>
+            </a>
+            <a class="hl-card" href="/Health?kind=spo2">
+                <div class="hl-k">@Html.Raw(CheckinApp.Ui.Icons.Svg("drop", 14)) 血氧</div>
+                <div class="hl-v">@(t is null || t.Spo2Avg <= 0 ? "—" : t.Spo2Avg.ToString("0.#"))<small>%</small></div>
+                <div class="hl-sub">@(t is null || t.Spo2Avg <= 0 ? "暂无" : "全天均值")</div>
+            </a>
+            <a class="hl-card" href="/Health?kind=stress">
+                <div class="hl-k">@Html.Raw(CheckinApp.Ui.Icons.Svg("chart", 14)) 压力</div>
+                <div class="hl-v">@(t is null || t.StressAvg <= 0 ? "—" : ((int)t.StressAvg).ToString())</div>
+                <div class="hl-sub">@(t is null || t.StressAvg <= 0 ? "暂无" : $"放松 {t.Relaxed} 分")</div>
+            </a>
+            <a class="hl-card" href="/Health?kind=weight">
+                <div class="hl-k">@Html.Raw(CheckinApp.Ui.Icons.Svg("chart", 14)) 体重</div>
+                <div class="hl-v">@(t is null || t.Weight <= 0 ? "—" : t.Weight.ToString("0.#"))<small>kg</small></div>
+                <div class="hl-sub">@(Model.Weights.Count > 1 ? $"共 {Model.Weights.Count} 次记录" : "可手动记录")</div>
+            </a>
+        </div>
+    </div>
+
+    <div class="card">
+        <h2>绑定</h2>
+        @if (Model.Bindings.Count == 0)
+        {
+            <p class="hint">还没有绑定</p>
+        }
+        else
+        {
+            @foreach (var b in Model.Bindings)
             {
                 <div class="row-item">
                     <div style="flex:1;min-width:0;">
-                        <div>@d.Steps 步 · 睡 @(d.SleepMinutes / 60)时@(d.SleepMinutes % 60)分</div>
+                        <div>@(string.IsNullOrEmpty(b.DisplayName) ? "绑定 " + b.Id : b.DisplayName)</div>
                         <div class="hint">
-                            心率 @(d.HrAvg > 0 ? ((int)d.HrAvg).ToString() : "—") ·
-                            体重 @(d.WeightKg > 0 ? d.WeightKg.ToString("0.#") + "kg" : "—") ·
-                            @(d.Date.ToString("M月d日"))
+                            @b.OwnerName@((b.OwnerName.Length > 0 && b.MiUserId.Length > 0) ? " · " : "")@b.MiUserId ·
+                            @(b.Status == "active" ? "已连接" : b.Status)
                         </div>
                     </div>
+                    <form method="post" asp-page-handler="Unbind" onsubmit="return confirm('解绑后该绑定的日汇总会一并删除，确定？');" style="margin:0;">
+                        <input type="hidden" name="id" value="@b.Id" />
+                        <button class="btn secondary" type="submit">解绑</button>
+                    </form>
+                </div>
+            }
+        }
+        <form method="post" asp-page-handler="StartBind" style="margin-top:10px;">
+            <button class="btn" type="submit">＋ 绑定小米账号</button>
+        </form>
+    </div>
+}
+else
+{
+    var title = Model.Kind switch
+    {
+        "steps" => "步数",
+        "sleep" => "睡眠",
+        "hr" => "心率",
+        "spo2" => "血氧",
+        "stress" => "压力",
+        "weight" => "体重",
+        _ => "",
+    };
+
+    <div class="card">
+        <div class="hl-head">
+            <h2 style="margin:0;"><a href="/Health" class="mini" style="text-decoration:none;margin-right:6px;">←</a>@title</h2>
+            <form method="post" asp-page-handler="Sync" class="inline-form" style="margin:0;">
+                <button class="btn secondary" type="submit">手动同步</button>
+            </form>
+        </div>
+        @if (Model.Note is not null)
+        {
+            <p class="hint">@Model.Note</p>
+        }
+    </div>
+
+    @if (Model.Kind == "steps")
+    {
+        var maxSteps = Math.Max(1, days14.Select(day => byDay.TryGetValue(day, out var x) ? x.Steps : 0).Max());
+        <div class="card">
+            <div class="mini">今天</div>
+            <div class="hl-big">@(t?.Steps.ToString("N0") ?? "0")<small>步</small></div>
+            <div class="hl-row3">
+                <div><div class="k">距离</div><div class="v">@(t is null ? "—" : $"{t.Km:0.00}") <span class="mini">km</span></div></div>
+                <div><div class="k">活动热量</div><div class="v">@(t?.Kcal.ToString() ?? "—") <span class="mini">kcal</span></div></div>
+                <div><div class="k">活动时长</div><div class="v">@(t?.ActMin.ToString() ?? "—") <span class="mini">分钟</span></div></div>
+            </div>
+        </div>
+        <div class="card">
+            <h2>近 14 天</h2>
+            @if (Model.Days.Count == 0)
+            {
+                <p class="hint">还没有数据</p>
+            }
+            <div class="bar-list">
+                @foreach (var day in days14)
+                {
+                    byDay.TryGetValue(day, out var d);
+                    var stepsOfDay = d?.Steps ?? 0;
+                    var pct = (int)Math.Round(stepsOfDay * 100.0 / maxSteps);
+                    <div class="hl-day @(day == CheckinApp.Services.SiteClock.Today ? "today" : "")">
+                        <span class="d">@day.ToString("MM-dd")</span>
+                        <span class="bar"><i style="width:@pct%;"></i></span>
+                        <span class="n">@stepsOfDay.ToString("N0")</span>
+                        <span class="m">@((d?.Km ?? 0).ToString("0.0"))km</span>
+                    </div>
+                }
+            </div>
+        </div>
+    }
+    else if (Model.Kind == "sleep")
+    {
+        var maxSleep = Math.Max(1, days14.Select(day => byDay.TryGetValue(day, out var x) ? x.SleepMin : 0).Max());
+        var totalSeg = t is null ? 0 : (t.Deep + t.Light + t.Rem + t.Awake);
+        <div class="card">
+            <div class="mini">昨晚</div>
+            <div class="hl-big">@(t is null ? "0" : (t.SleepMin / 60).ToString())<small>@(t is null ? "时" : $"时 {t.SleepMin % 60} 分")</small></div>
+            <div class="hl-row3">
+                <div><div class="k">入睡</div><div class="v">@(t?.SleepStart ?? "—")</div></div>
+                <div><div class="k">醒来</div><div class="v">@(t?.SleepEnd ?? "—")</div></div>
+                <div><div class="k">深睡</div><div class="v">@(t is null ? "—" : $"{t.Deep}") <span class="mini">分</span></div></div>
+            </div>
+            @if (totalSeg > 0)
+            {
+                <div class="hl-stack">
+                    <i style="width:@(t!.Deep * 100.0 / totalSeg)%;background:#3f5d8a;"></i>
+                    <i style="width:@(t.Light * 100.0 / totalSeg)%;background:#6f96c4;"></i>
+                    <i style="width:@(t.Rem * 100.0 / totalSeg)%;background:#9b7fc4;"></i>
+                    <i style="width:@(t.Awake * 100.0 / totalSeg)%;background:#cfa25a;"></i>
+                </div>
+                <div class="hl-legend2">
+                    <span><b style="background:#3f5d8a;"></b>深睡 @t.Deep 分</span>
+                    <span><b style="background:#6f96c4;"></b>浅睡 @t.Light 分</span>
+                    <span><b style="background:#9b7fc4;"></b>REM @t.Rem 分</span>
+                    <span><b style="background:#cfa25a;"></b>清醒 @t.Awake 分</span>
+                </div>
+            }
+            else
+            {
+                <p class="hint">没有分期数据</p>
+            }
+        </div>
+        <div class="card">
+            <h2>近 14 天</h2>
+            @if (Model.Days.Count == 0)
+            {
+                <p class="hint">还没有数据</p>
+            }
+            <div class="bar-list">
+                @foreach (var day in days14)
+                {
+                    byDay.TryGetValue(day, out var d);
+                    var sleepOfDay = d?.SleepMin ?? 0;
+                    var pct = (int)Math.Round(sleepOfDay * 100.0 / maxSleep);
+                    <div class="hl-day @(day == CheckinApp.Services.SiteClock.Today ? "today" : "")">
+                        <span class="d">@day.ToString("MM-dd")</span>
+                        <span class="bar"><i style="width:@pct%;"></i></span>
+                        <span class="n">@(sleepOfDay / 60)时@(sleepOfDay % 60)分</span>
+                        <span class="m"></span>
+                    </div>
+                }
+            </div>
+        </div>
+    }
+    else if (Model.Kind is "hr" or "spo2")
+    {
+        var isHr = Model.Kind == "hr";
+        var pts = Model.Hours.Where(h => (isHr ? h.HrAvg : h.Spo2Avg) > 0).ToList();
+        var vals = pts.Select(h => isHr ? h.HrAvg : h.Spo2Avg).ToList();
+        var lo = vals.Count > 0 ? vals.Min() : 0;
+        var hi = vals.Count > 0 ? vals.Max() : 0;
+        var span = Math.Max(1.0, hi - lo);
+        var poly = string.Join(" ", pts.Select(h =>
+        {
+            var v = isHr ? h.HrAvg : h.Spo2Avg;
+            var x = 6 + h.Hour / 23.0 * 348.0;
+            var y = 118 - (v - lo) / span * 96.0;
+            return $"{x:0.#},{y:0.#}";
+        }));
+
+        <div class="card">
+            <div class="hl-row3">
+                @if (isHr)
+                {
+                    <div><div class="k">平均</div><div class="v">@(t is null || t.HrAvg <= 0 ? "—" : ((int)t.HrAvg).ToString())</div></div>
+                    <div><div class="k">最高</div><div class="v">@(t is null || t.HrMax <= 0 ? "—" : ((int)t.HrMax).ToString())</div></div>
+                    <div><div class="k">最低</div><div class="v">@(t is null || t.HrMin <= 0 ? "—" : ((int)t.HrMin).ToString())</div></div>
+                    <div><div class="k">静息</div><div class="v">@(t is null || t.HrResting <= 0 ? "—" : ((int)t.HrResting).ToString())</div></div>
+                }
+                else
+                {
+                    <div><div class="k">全天均值</div><div class="v">@(t is null || t.Spo2Avg <= 0 ? "—" : t.Spo2Avg.ToString("0.#"))</div></div>
+                }
+            </div>
+        </div>
+        <div class="card">
+            <h2>今日曲线</h2>
+            @if (pts.Count < 2)
+            {
+                <p class="hl-empty">今天还没有@(isHr ? "心率" : "血氧")采样点</p>
+            }
+            else
+            {
+                <svg class="hl-curve" viewBox="0 0 360 130" preserveAspectRatio="none" role="img">
+                    <line x1="6" y1="118" x2="354" y2="118" stroke="var(--bg-soft,#ddd)" stroke-width="1" />
+                    <polyline points="@poly" fill="none" stroke="currentColor" stroke-width="1.6"
+                              stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+                <div class="hl-legend2">
+                    <span>最高 @hi.ToString("0.#")</span>
+                    <span>最低 @lo.ToString("0.#")</span>
+                    <span>共 @pts.Count 个小时有采样</span>
                 </div>
             }
         </div>
     }
-</div>
+    else if (Model.Kind == "stress")
+    {
+        var totalStress = t is null ? 0 : (t.Relaxed + t.Mild + t.Moderate + t.Severe);
+        <div class="card">
+            <div class="mini">今日平均</div>
+            <div class="hl-big">@(t is null || t.StressAvg <= 0 ? "—" : ((int)t.StressAvg).ToString())</div>
+            @if (totalStress > 0)
+            {
+                <div class="hl-stack">
+                    <i style="width:@(t!.Relaxed * 100.0 / totalStress)%;background:#5aa06f;"></i>
+                    <i style="width:@(t.Mild * 100.0 / totalStress)%;background:#8fbf6a;"></i>
+                    <i style="width:@(t.Moderate * 100.0 / totalStress)%;background:#d5a44a;"></i>
+                    <i style="width:@(t.Severe * 100.0 / totalStress)%;background:#c0645a;"></i>
+                </div>
+                <div class="hl-legend2">
+                    <span><b style="background:#5aa06f;"></b>放松 @t.Relaxed 分</span>
+                    <span><b style="background:#8fbf6a;"></b>轻度 @t.Mild 分</span>
+                    <span><b style="background:#d5a44a;"></b>中度 @t.Moderate 分</span>
+                    <span><b style="background:#c0645a;"></b>重度 @t.Severe 分</span>
+                </div>
+            }
+            else
+            {
+                <p class="hint">今天还没有压力采样</p>
+            }
+        </div>
+    }
+    else if (Model.Kind == "weight")
+    {
+        var ws = Model.Weights;
+        var wlo = ws.Count > 0 ? ws.Min(x => x.Kg) : 0;
+        var whi = ws.Count > 0 ? ws.Max(x => x.Kg) : 0;
+        var wspan = Math.Max(0.5, whi - wlo);
+        var wpoly = string.Join(" ", ws.Select((x, i) =>
+        {
+            var px = ws.Count == 1 ? 180 : 6 + i * 348.0 / (ws.Count - 1);
+            var py = 118 - (x.Kg - wlo) / wspan * 96.0;
+            return $"{px:0.#},{py:0.#}";
+        }));
+
+        <div class="card">
+            <h2>记录今天体重</h2>
+            <form method="post" asp-page-handler="Weight" class="inline-form">
+                <input type="number" step="0.1" min="20" max="300" name="kg" value="@(t is null || t.Weight <= 0 ? "" : t.Weight.ToString("0.#"))"
+                       placeholder="kg" style="width:110px;" required />
+                <button class="btn" type="submit">保存</button>
+            </form>
+        </div>
+        <div class="card">
+            <h2>趋势（近 30 天）</h2>
+            @if (ws.Count < 2)
+            {
+                <p class="hl-empty">至少记录两次才能画趋势</p>
+            }
+            else
+            {
+                <svg class="hl-curve" viewBox="0 0 360 130" preserveAspectRatio="none" role="img">
+                    <line x1="6" y1="118" x2="354" y2="118" stroke="var(--bg-soft,#ddd)" stroke-width="1" />
+                    <polyline points="@wpoly" fill="none" stroke="currentColor" stroke-width="1.6"
+                              stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+                <div class="hl-legend2">
+                    <span>最高 @whi.ToString("0.#") kg</span>
+                    <span>最低 @wlo.ToString("0.#") kg</span>
+                    <span>最新 @ws[^1].Kg.ToString("0.#") kg</span>
+                </div>
+            }
+        </div>
+    }
+}

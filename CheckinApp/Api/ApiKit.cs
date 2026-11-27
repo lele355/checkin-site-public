@@ -76,6 +76,10 @@ internal static class ApiKit
     // ---------- 参数 ----------
     public static int MeId(HttpContext ctx)
     {
+        // 管理员 Key 的 X-User-Id 模拟：数据面切到目标用户（权限面仍按 Key 主人裁决，见 PermissionAuth）
+        var imp = ctx.User.FindFirstValue("impersonate_uid");
+        if (imp is not null && int.TryParse(imp, out var target) && target > 0) return target;
+
         var raw = ctx.User.FindFirstValue(ClaimTypes.NameIdentifier);
         return int.TryParse(raw, out var id) ? id : 0;
     }

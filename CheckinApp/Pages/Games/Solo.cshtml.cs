@@ -20,7 +20,7 @@ public class SoloModel : PageModel
     {
         var key = GameCatalog.Require(gameKey);
         var info = GameCatalog.Find(key);
-        if (info is not { Solo: true }) return RedirectToPage("/Games");
+        if (info is not { Solo: true }) return RedirectToPage("/Games/Index");
         GameKey = key;
         GameName = info.Name;
         MaxScore = info.MaxScore;

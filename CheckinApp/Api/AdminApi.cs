@@ -261,6 +261,22 @@ public static class AdminApi
             db.SaveChanges();
             return ApiKit.Ok();
         });
+        // ==================== 全用户全数据通道（2026-11-27） ====================
+        // 管理员 API Key（IsAdmin）在任意 /api/v1 请求上带 X-User-Id: {uid} 即把数据面切到目标用户
+        // （权限面仍按 Key 主人裁决，见 PermissionAuth 交集规则）。
+        // 现有与未来的全部端点自动继承该能力，无需逐个改造；这里只补一个「找 uid」的名单端点。
+        var dt = g.MapGroup("/data").RequireAuthorization("perm:admin.data");
+
+        dt.MapGet("/users", (AppDbContext db) =>
+        {
+            var items = db.Users.Include(u => u.Role).OrderBy(u => u.Id).ToList()
+                .Select(u => new
+                {
+                    id = u.Id, username = u.Username, displayName = u.DisplayName,
+                    role = u.Role?.Name ?? "-", active = u.IsActive,
+                }).ToList();
+            return ApiKit.Ok(new { items });
+        });
     }
 
     // ---------- 私有 ----------

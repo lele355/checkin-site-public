@@ -17,8 +17,16 @@ public class CurrentUser(IHttpContextAccessor accessor, AppDbContext db)
     private User? _user;
     private List<string>? _permCache;
 
-    public int? UserId => _userId ??= int.TryParse(
-        accessor.HttpContext?.User.FindFirstValue(ClaimTypes.NameIdentifier), out var v) ? v : null;
+    public int? UserId => _userId ??= ResolveUserId();
+
+    /// <summary>数据面归属：管理员 Key 带 X-User-Id 时切到目标用户，否则取登录身份（与 ApiKit.MeId 同源规则）。</summary>
+    private int? ResolveUserId()
+    {
+        var ctx = accessor.HttpContext;
+        var imp = ctx?.User.FindFirstValue("impersonate_uid");
+        if (imp is not null && int.TryParse(imp, out var target) && target > 0) return target;
+        return int.TryParse(ctx?.User.FindFirstValue(ClaimTypes.NameIdentifier), out var v) ? v : null;
+    }
 
     public bool IsAuthenticated => UserId is not null;
 

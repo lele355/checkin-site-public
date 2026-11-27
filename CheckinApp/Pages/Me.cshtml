@@ -94,6 +94,107 @@
     </div>
 </section>
 
+@* ---------- API 密钥：MCP / 脚本等外部集成的最小授权凭证 ---------- *@
+<section class="card">
+    <h2>API 密钥</h2>
+
+    @if (Model.NewKeyPlain is not null)
+    {
+        @* 明文框不能放 .msg 里：modal.js 会把 .msg 整个转成 Toast，input 连值一起被吞掉 *@
+        <div class="row-item" style="margin-top:12px;display:flex;flex-direction:column;gap:8px;">
+            <div style="display:flex;align-items:center;gap:8px;">
+                <span class="chip">仅显示一次</span>
+                <span class="mini">@Model.NewKeyName</span>
+            </div>
+            <input style="width:100%;font-family:var(--font-mono,monospace);font-size:.85rem;"
+                   readonly value="@Model.NewKeyPlain" onclick="this.select();" />
+        </div>
+    }
+
+    <form method="post" asp-page-handler="KeyCreate" style="margin-top:12px;">
+        <div class="field">
+            <label>名称</label>
+            <input asp-for="KeyName" maxlength="40" placeholder="如：小爱同学" autocomplete="off" />
+        </div>
+        <div class="field">
+            <label>权限</label>
+            <div style="display:flex;gap:18px;padding:10px 14px;background:var(--card-soft);border-radius:var(--radius-sm);flex-wrap:wrap;">
+                <label style="display:flex;align-items:center;gap:8px;font-weight:400;text-transform:none;letter-spacing:0;font-size:.9rem;margin:0;">
+                    <input type="radio" asp-for="KeyAccess" value="read" style="width:auto;min-height:auto;flex-shrink:0;" /> 只读
+                </label>
+                <label style="display:flex;align-items:center;gap:8px;font-weight:400;text-transform:none;letter-spacing:0;font-size:.9rem;margin:0;">
+                    <input type="radio" asp-for="KeyAccess" value="readwrite" style="width:auto;min-height:auto;flex-shrink:0;" /> 读写
+                </label>
+                @if (Model.CanAdminKey)
+                {
+                    <label style="display:flex;align-items:center;gap:8px;font-weight:400;text-transform:none;letter-spacing:0;font-size:.9rem;margin:0;margin-left:auto;">
+                        <input asp-for="KeyIsAdmin" style="width:auto;min-height:auto;flex-shrink:0;" /> 管理员全数据
+                    </label>
+                }
+            </div>
+        </div>
+        <div class="field">
+            <label>数据范围</label>
+            @foreach (var grp in Model.KeyScopeGroups)
+            {
+                <div style="padding:10px 14px;background:var(--card-soft);border-radius:var(--radius-sm);margin-bottom:8px;">
+                    <div class="mini" style="margin-bottom:8px;">@grp.Label</div>
+                    <div style="display:flex;flex-wrap:wrap;gap:8px 18px;">
+                        @foreach (var (code, label, _) in grp.Perms)
+                        {
+                            <label style="display:flex;align-items:center;gap:8px;font-weight:400;text-transform:none;letter-spacing:0;font-size:.9rem;margin:0;">
+                                <input type="checkbox" name="KeyModules" value="@code" style="width:auto;min-height:auto;flex-shrink:0;" /> @label
+                            </label>
+                        }
+                    </div>
+                </div>
+            }
+        </div>
+        <div class="form-actions">
+            <button class="btn" type="submit">生成 Key</button>
+        </div>
+    </form>
+
+    @if (Model.ApiKeys.Count > 0)
+    {
+        <hr class="rule" />
+        <div class="stack">
+            @foreach (var k in Model.ApiKeys)
+            {
+                <div class="row-item" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+                    <span style="flex:1;min-width:120px;">
+                        @k.Name
+                        @if (k.Revoked)
+                        {
+                            <span class="chip">已吊销</span>
+                        }
+                        else if (k.IsAdmin)
+                        {
+                            <span class="chip">管理员</span>
+                        }
+                        else if (k.Access == "readwrite")
+                        {
+                            <span class="chip">读写</span>
+                        }
+                        else
+                        {
+                            <span class="chip">只读</span>
+                        }
+                    </span>
+                    <span class="mini" style="flex:2;min-width:150px;">@(k.IsAdmin ? "全量数据" : string.Join("、", k.ScopeLabels))</span>
+                    <span class="mini" style="flex-shrink:0;">@(k.LastUsedAt is { } t ? "用过 " + t.ToString("MM-dd HH:mm") : k.CreatedAt.ToString("MM-dd") + " 建")</span>
+                    @if (!k.Revoked)
+                    {
+                        <form method="post" asp-page-handler="KeyRevoke" asp-route-id="@k.Id" class="inline-act" data-confirm="确认吊销">
+                            <button class="btn secondary" type="submit">吊销</button>
+                        </form>
+                    }
+                </div>
+            }
+        </div>
+    }
+</section>
+
 @* ---------- 更多：低频工具收进行内入口 ---------- *@
 <section class="card">
     <h2>更多</h2>

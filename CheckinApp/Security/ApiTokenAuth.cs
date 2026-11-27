@@ -78,10 +78,15 @@ public class ApiTokenService(AppDbContext db)
 /// <summary>
 /// Bearer 令牌中间件：只对 /api 开头的请求生效，且仅在 Cookie 认证没认出人时才尝试。
 /// 放在 UseAuthentication 之后、UseAuthorization 之前 —— 授权读的是 ctx.User。
+///
+/// 两条凭证通道按前缀分流：
+///   ck1_  → App 登录令牌（ApiTokenService），等价本人；
+///   cka1_ → 外部集成 Key（ApiKeyService），携带范围声明（读写级别/数据模块/管理员标识），
+///           管理员 Key 可带 X-User-Id 模拟任意用户（见 impersonate_uid 声明）。
 /// </summary>
 public class ApiTokenMiddleware(RequestDelegate next)
 {
-    public async Task InvokeAsync(HttpContext ctx, ApiTokenService tokens)
+    public async Task InvokeAsync(HttpContext ctx, ApiTokenService tokens, ApiKeyService keys)
     {
         if (ctx.Request.Path.StartsWithSegments("/api") && ctx.User.Identity?.IsAuthenticated != true)
         {
@@ -89,21 +94,74 @@ public class ApiTokenMiddleware(RequestDelegate next)
             if (header.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
             {
                 var raw = header[7..].Trim();
-                var row = tokens.Validate(raw);
-                if (row is not null)
+                if (raw.StartsWith(ApiKeyService.Prefix, StringComparison.Ordinal))
                 {
-                    var claims = new List<Claim>
+                    // 失败分支自己写回包（401/403/400 各归各位），成功才继续管道
+                    if (!await AttachApiKey(ctx, keys, raw)) return;
+                }
+                else
+                {
+                    var row = tokens.Validate(raw);
+                    if (row is not null)
                     {
-                        new(ClaimTypes.NameIdentifier, row.UserId.ToString()),
-                        new(ClaimTypes.Name, row.User!.Username),
-                        new("token_id", row.Id.ToString()),
-                    };
-                    var identity = new ClaimsIdentity(claims, "ApiToken");
-                    ctx.User = new ClaimsPrincipal(identity);
+                        var claims = new List<Claim>
+                        {
+                            new(ClaimTypes.NameIdentifier, row.UserId.ToString()),
+                            new(ClaimTypes.Name, row.User!.Username),
+                            new("token_id", row.Id.ToString()),
+                        };
+                        var identity = new ClaimsIdentity(claims, "ApiToken");
+                        ctx.User = new ClaimsPrincipal(identity);
+                    }
                 }
             }
         }
         await next(ctx);
+    }
+
+    /// <summary>挂载 API Key 身份；管理员 Key 的 X-User-Id 模拟头在此归一化成 impersonate_uid 声明。失败时写好回包返回 false。</summary>
+    private static async Task<bool> AttachApiKey(HttpContext ctx, ApiKeyService keys, string raw)
+    {
+        var row = keys.Validate(raw);
+        if (row is null)
+        {
+            await CheckinApp.Api.ApiKit.Unauthorized("API Key 无效或已吊销").ExecuteAsync(ctx);
+            return false;
+        }
+
+        var claims = new List<Claim>
+        {
+            new(ClaimTypes.NameIdentifier, row.UserId.ToString()),
+            new(ClaimTypes.Name, row.User!.Username),
+            new("key_id", row.Id.ToString()),
+            new("key_access", row.Access),
+            // 范围声明在 claim 里统一用逗号分隔（库里存 JSON），消费方（PermissionAuth/McpApi）只认这一种编码
+            new("key_modules", string.Join(',', ApiKeyService.ParseModules(row.Modules))),
+            new("key_admin", row.IsAdmin ? "1" : "0"),
+        };
+
+        // 管理员全数据通道：X-User-Id: {uid} 把数据面切到目标用户。
+        // 权限裁决仍按 Key 主人（管理员）的角色走，数据归属按目标用户走 —— 两者分离，互不放大。
+        var target = ctx.Request.Headers["X-User-Id"].ToString();
+        if (target.Length > 0)
+        {
+            if (!row.IsAdmin)
+            {
+                // 非管理员 Key 带模拟头 = 越权尝试，直接拒绝（不静默忽略，让调用方知道配错了）
+                await CheckinApp.Api.ApiKit.Forbidden("只有管理员 Key 可以指定 X-User-Id").ExecuteAsync(ctx);
+                return false;
+            }
+            if (!int.TryParse(target, out var uid) || uid <= 0
+                || !ctx.RequestServices.GetRequiredService<AppDbContext>().Users.Any(u => u.Id == uid && u.IsActive))
+            {
+                await CheckinApp.Api.ApiKit.Err("X-User-Id 指定的用户不存在或已停用").ExecuteAsync(ctx);
+                return false;
+            }
+            claims.Add(new Claim("impersonate_uid", uid.ToString()));
+        }
+
+        ctx.User = new ClaimsPrincipal(new ClaimsIdentity(claims, "ApiKey"));
+        return true;
     }
 }
 
