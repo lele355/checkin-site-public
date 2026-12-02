@@ -25,7 +25,7 @@ public record KeyScopeGroup(string Label, List<(string Code, string Label, bool 
 /// <summary>API 密钥列表行 VM（不含哈希，永不含明文）</summary>
 public record ApiKeyRowVm(
     int Id, string Name, string Access, bool IsAdmin, List<string> ScopeLabels,
-    DateTime CreatedAt, DateTime? LastUsedAt, bool Revoked);
+    DateTime CreatedAt, DateTime? LastUsedAt);
 
 /// <summary>
 /// 个人主页 —— 看的（头像/资料/加入时间/数据概览）+ 改的（昵称/邮箱/签名/密码）+ 测试数据开关。
@@ -279,7 +279,9 @@ public class MeModel(AppDbContext db, CurrentUser me, ApiKeyService apiKeys, ICo
         var mine = _me.PermissionCodes();
         var sensitive = PermissionCatalog.SensitivePerms.ToHashSet();
 
-        var rows = _apiKeys.ListForUser(uid);
+        // 吊销过的不再出现在页面上（2026-12-02 站主：「删了就清理掉」）——
+        // 库里保留 Revoked 标记，已流出的 Key 吊销后永远用不了，这里只是不留「已吊销」占位
+        var rows = _apiKeys.ListForUser(uid).Where(k => !k.Revoked);
         ApiKeys = rows.Select(k =>
         {
             var codes = k.IsAdmin ? ["admin.data"] : ApiKeyService.ParseModules(k.Modules);
@@ -289,8 +291,7 @@ public class MeModel(AppDbContext db, CurrentUser me, ApiKeyService apiKeys, ICo
             return new ApiKeyRowVm(
                 k.Id, k.Name, k.Access, k.IsAdmin, labels,
                 SiteClock.ToLocal(k.CreatedAt),
-                k.LastUsedAt is { } t ? SiteClock.ToLocal(t) : null,
-                k.Revoked);
+                k.LastUsedAt is { } t ? SiteClock.ToLocal(t) : null);
         }).ToList();
 
         // 勾选范围 = 本人权限 − admin.*（管理员能力只走 KeyIsAdmin 通道）

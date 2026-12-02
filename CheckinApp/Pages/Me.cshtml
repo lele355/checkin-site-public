@@ -177,11 +177,7 @@
                 <div class="row-item" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
                     <span style="flex:1;min-width:120px;">
                         @k.Name
-                        @if (k.Revoked)
-                        {
-                            <span class="chip">已吊销</span>
-                        }
-                        else if (k.IsAdmin)
+                        @if (k.IsAdmin)
                         {
                             <span class="chip">管理员</span>
                         }
@@ -196,12 +192,9 @@
                     </span>
                     <span class="mini" style="flex:2;min-width:150px;">@(k.IsAdmin ? "全量数据" : string.Join("、", k.ScopeLabels))</span>
                     <span class="mini" style="flex-shrink:0;">@(k.LastUsedAt is { } t ? "用过 " + t.ToString("MM-dd HH:mm") : k.CreatedAt.ToString("MM-dd") + " 建")</span>
-                    @if (!k.Revoked)
-                    {
-                        <form method="post" asp-page-handler="KeyRevoke" asp-route-id="@k.Id" class="inline-act" data-confirm="确认吊销">
-                            <button class="btn secondary" type="submit">吊销</button>
-                        </form>
-                    }
+                    <form method="post" asp-page-handler="KeyRevoke" asp-route-id="@k.Id" class="inline-act" data-confirm="确认吊销">
+                        <button class="btn secondary" type="submit">吊销</button>
+                    </form>
                 </div>
             }
         </div>

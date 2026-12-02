@@ -30,7 +30,9 @@ public static class KeysApi
                 return ApiKit.Forbidden("密钥管理只允许登录态调用");
             var uid = ApiKit.MeId(ctx);
 
-            var items = keys.ListForUser(uid).Select(k => new
+            // 吊销过的 Key 不再回给界面（2026-12-02 站主要求「删了就清理掉」）——
+            // 库里仍留 Revoked 标记，已流出的 Key 一旦吊销就永远用不了，这里只是不显示占位
+            var items = keys.ListForUser(uid).Where(k => !k.Revoked).Select(k => new
             {
                 id = k.Id,
                 name = k.Name,
@@ -41,7 +43,6 @@ public static class KeysApi
                     .Select(c => PermissionCatalog.PermLabels.TryGetValue(c, out var l) ? l : c).ToList(),
                 createdAt = ApiKit.StampUtc(k.CreatedAt),
                 lastUsedAt = ApiKit.StampUtc(k.LastUsedAt),
-                revoked = k.Revoked,
             }).ToList();
 
             return ApiKit.Ok(new
