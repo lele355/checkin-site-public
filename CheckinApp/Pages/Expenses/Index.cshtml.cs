@@ -27,6 +27,12 @@ public class IndexModel(AppDbContext db, CurrentUser me) : PageModel
     /// <summary>自定义范围模式的标题（非空 = 范围筛选生效）</summary>
     public string RangeTitle { get; private set; } = "";
 
+    /// <summary>
+    /// 日均的分母（与 App 同口径）：自定义范围 = 范围天数；当月 = 已经过去的天数；
+    /// 历史月 = 整月天数；未来月 = 1（还没开始花，别把日均算成 0 或除以 0）。
+    /// </summary>
+    public int Days { get; private set; } = 1;
+
     public record MonthRow(DateTime Month, decimal TotalIn, decimal TotalOut, int Count);
     /// <summary>近 12 个月汇总（月度视图用，按月倒序）</summary>
     public List<MonthRow> MonthRows { get; set; } = [];
@@ -82,6 +88,7 @@ public class IndexModel(AppDbContext db, CurrentUser me) : PageModel
                 .OrderByDescending(t => t.Item2)
                 .ToList();
             RangeTitle = $"{rangeFrom:M月d日} ~ {rangeTo:M月d日}";
+            Days = Math.Max(1, (rt - rf).Days);   // rt 已经 +1 天，差就是含当天的天数
             if (View == "list") BuildRows(uid);
             return;
         }
@@ -105,6 +112,7 @@ public class IndexModel(AppDbContext db, CurrentUser me) : PageModel
                 .ToList();
             // 搜索跨月、结果要一条条找：一律平铺（已分组的那笔也不折叠，省得展开）
             Rows = Items.Select(x => new ExpenseRow { Items = [x], SortAt = x.OccurDate }).ToList();
+            Days = MonthDays(Month);
             return;
         }
 
@@ -123,6 +131,8 @@ public class IndexModel(AppDbContext db, CurrentUser me) : PageModel
             .Select(g => (g.Key, g.Sum(x => x.Amount)))
             .OrderByDescending(t => t.Item2)
             .ToList();
+
+        Days = MonthDays(Month);
 
         if (View == "list") BuildRows(uid);
 
@@ -156,6 +166,18 @@ public class IndexModel(AppDbContext db, CurrentUser me) : PageModel
     //
     // 语义与 App 接口完全一致：条目只是「名字 + 一组明细」，自身没有分类/时间/金额，
     // 列表里的金额永远是明细求和 → 统计、导出、月度汇总都不用认识条目。
+
+    /// <summary>
+    /// 月份的日均分母：当月按「今天几号」，历史月按整月天数，未来月按 1 天。
+    /// 跟 App 的 avgDays 同一口径 —— 12 月才过两天时不能用 31 天去除，否则数字对不上直觉。
+    /// </summary>
+    private static int MonthDays(DateTime month)
+    {
+        var today = DateTime.Today;
+        if (month.Year == today.Year && month.Month == today.Month) return Math.Max(1, today.Day);
+        if (month > new DateTime(today.Year, today.Month, 1)) return 1;
+        return DateTime.DaysInMonth(month.Year, month.Month);
+    }
 
     /// <summary>
     /// 把当月明细拼成列表行：未分组的各自一行，已分组的收进一个条目行。

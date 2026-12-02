@@ -76,11 +76,18 @@
 
     @if (v == "list" && Model.ByCategory.Count > 0)
     {
-        <div style="margin-top:12px;" class="exp-cats">
+        <div style="margin-top:12px;" class="exp-cats" data-days="@Model.Days">
             <div class="bar-caption">
                 <span>支出分类</span>
-                <span class="mini">
-                    <a href="javascript:void(0)" class="mini exp-pie-toggle">饼图</a>
+                <span class="mini" style="display:inline-flex;align-items:center;gap:8px;">
+                    @* 三视图：条形 / 饼图 / 日均（与 App 一致，2026-12-02） *@
+                    @* 用 span 不用 a：卡片里的 a 会被主题规则（[data-theme] .card a）染成正文色，
+                       选中态黑底上就成了黑字看不清 —— 2026-12-02 站主截图反馈的同一类问题 *@
+                    <span class="exp-views">
+                        <span class="exp-view" data-mode="bar">条形</span>
+                        <span class="exp-view" data-mode="pie">饼图</span>
+                        <span class="exp-view" data-mode="day">日均</span>
+                    </span>
                     <a href="javascript:void(0)" class="mini exp-restore" style="display:none;">查看全部</a>
                     <a href="javascript:void(0)" class="mini exp-fold">收起</a>
                 </span>
@@ -98,6 +105,7 @@
             }
             </div>
             <div class="exp-cat-pie" style="display:none;"></div>
+            <div class="exp-cat-day" style="display:none;"></div>
         </div>
     }
 </div>
@@ -289,12 +297,34 @@ else
             refresh();
         })();
 
-        // ---------- 分类点选筛选 / 饼图 / 折叠（2.14 同步，纯前端） ----------
+        // ---------- 分类点选筛选 / 条形·饼图·日均 / 折叠（纯前端） ----------
         (function () {
             var root = document.querySelector('.exp-cats');
             if (!root) return;
             var active = null;   // 当前筛选的分类
             var fmt = function (v) { return (Math.round(v * 100) / 100).toString(); };
+            var esc = function (s) {
+                return String(s).replace(/[&<>"]/g, function (c) {
+                    return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c];
+                });
+            };
+
+            var body = root.querySelector('.exp-cat-body');
+            var pieBox = root.querySelector('.exp-cat-pie');
+            var dayBox = root.querySelector('.exp-cat-day');
+            var foldBtn = root.querySelector('.exp-fold');
+            // 三视图记忆：老版本只存了「是不是饼图」，升级后第一次进来翻译成饼图
+            var viewMode = localStorage.getItem('exp-cats-view');
+            if (!viewMode) viewMode = localStorage.getItem('exp-cats-pie') === '1' ? 'pie' : 'bar';
+            var viewBtns = root.querySelectorAll('.exp-view');
+            // 日均分母由服务端按「范围天数 / 当月已过天数 / 历史月整月」算好（与 App 同口径）
+            var days = parseInt(root.getAttribute('data-days') || '30', 10) || 30;
+
+            function visibleRows() {
+                return Array.prototype.filter.call(root.querySelectorAll('.exp-cat-row'), function (r) {
+                    return !active || r.dataset.cat === active;
+                });
+            }
 
             function applyFilter() {
                 var out = 0, inc = 0;
@@ -330,7 +360,9 @@ else
                 root.querySelectorAll('.exp-cat-row').forEach(function (r) {
                     r.style.opacity = (!active || r.dataset.cat === active) ? '1' : '.35';
                 });
-                drawPie();
+                // 当前视图跟着筛选重画（饼图扇区 / 日均数字都要跟着变）
+                if (viewMode === 'pie') drawPie();
+                if (viewMode === 'day') drawDay();
             }
 
             root.querySelectorAll('.exp-cat-row').forEach(function (r) {
@@ -344,43 +376,12 @@ else
                 applyFilter();
             });
 
-            // 折叠（localStorage 记忆）
-            var foldBtn = root.querySelector('.exp-fold');
-            var body = root.querySelector('.exp-cat-body');
-            var pieBox = root.querySelector('.exp-cat-pie');
-            var folded = localStorage.getItem('exp-cats-fold') === '1';
-            function applyFold() {
-                if (folded) {
-                    body.style.display = 'none';
-                    pieBox.style.display = 'none';
-                } else {
-                    body.style.display = pieMode ? 'none' : '';
-                    pieBox.style.display = pieMode ? '' : 'none';
-                }
-                foldBtn.textContent = folded ? '展开' : '收起';
-            }
-            foldBtn.addEventListener('click', function () {
-                folded = !folded;
-                localStorage.setItem('exp-cats-fold', folded ? '1' : '0');
-                applyFold();
-            });
-
-            // 条形 ⇄ 饼图
-            var pieMode = localStorage.getItem('exp-cats-pie') === '1';
-            var pieBtn = root.querySelector('.exp-pie-toggle');
             function drawPie() {
-                if (!pieMode) return;
-                var rows = Array.prototype.filter.call(root.querySelectorAll('.exp-cat-row'), function (r) {
-                    return !active || r.dataset.cat === active;
-                });
+                if (viewMode !== 'pie') return;
+                var rows = visibleRows();
                 var total = rows.reduce(function (s, r) { return s + (parseFloat(r.dataset.amt) || 0); }, 0);
                 if (total <= 0) { pieBox.innerHTML = '<p class="hint">没有数据。</p>'; return; }
                 var colors = ['#4f6df5', '#e8833a', '#2e9e6b', '#c0529e', '#d4a017', '#5aa9c9', '#a0522d', '#7c8ba1'];
-                var esc = function (s) {
-                    return String(s).replace(/[&<>"]/g, function (c) {
-                        return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c];
-                    });
-                };
                 var stops = [], acc = 0, legend = '';
                 rows.forEach(function (r, i) {
                     var amt = parseFloat(r.dataset.amt) || 0;
@@ -399,15 +400,67 @@ else
                     '<div class="pie-wrap"><div class="pie-circle" style="background:conic-gradient(' + stops.join(',') + ');"></div></div>' +
                     '<div class="pie-legend">' + legend + '</div>';
             }
-            pieBtn.addEventListener('click', function () {
-                pieMode = !pieMode;
-                localStorage.setItem('exp-cats-pie', pieMode ? '1' : '0');
-                pieBtn.textContent = pieMode ? '条形' : '饼图';
-                applyFold();
-                drawPie();
+
+            // 日均：总额摊到每天 + 每类摊到每天（条长按最费钱那类归一）
+            function drawDay() {
+                if (viewMode !== 'day') return;
+                var rows = visibleRows();
+                var sum = rows.reduce(function (s, r) { return s + (parseFloat(r.dataset.amt) || 0); }, 0);
+                if (sum <= 0) { dayBox.innerHTML = '<p class="hint">没有数据。</p>'; return; }
+                var max = rows.reduce(function (m, r) { return Math.max(m, parseFloat(r.dataset.amt) || 0); }, 0) || 1;
+                var html = '<div class="exp-day-head">' +
+                    '<div><div class="mini">' + (active ? '这一类日均' : '总支出日均') + '</div>' +
+                    '<div class="exp-day-num">¥' + fmt(sum / days) + '<span class="exp-day-unit"> / 天</span></div></div>' +
+                    '<div class="exp-day-meta">共 ' + days + ' 天<br>合计 ¥' + fmt(sum) + '</div>' +
+                    '</div><div class="bar-list">';
+                rows.forEach(function (r) {
+                    var amt = parseFloat(r.dataset.amt) || 0;
+                    var pct = Math.round(amt / max * 100);
+                    // 行上带 data-cat：点一下同样能「只看这一类」（与条形/饼图的点选同义）
+                    html += '<div class="bar-row exp-day-row" data-cat="' + esc(r.dataset.cat || '') + '" style="cursor:pointer;"><div class="bar-head">' +
+                        '<span class="bar-label">' + esc(r.dataset.cat || '') + '</span>' +
+                        '<span class="bar-val">¥' + fmt(amt / days) + '/天</span></div>' +
+                        '<div class="bar-track"><div class="bar-fill" style="width:' + pct + '%;"></div></div></div>';
+                });
+                dayBox.innerHTML = html + '</div>';
+            }
+
+            // 折叠 + 视图切换共用一次重绘（折叠优先：收起了就都不显示）
+            function applyView() {
+                var folded = localStorage.getItem('exp-cats-fold') === '1';
+                Array.prototype.forEach.call(viewBtns, function (b) {
+                    b.classList.toggle('on', b.getAttribute('data-mode') === viewMode);
+                });
+                body.style.display = (!folded && viewMode === 'bar') ? '' : 'none';
+                pieBox.style.display = (!folded && viewMode === 'pie') ? '' : 'none';
+                dayBox.style.display = (!folded && viewMode === 'day') ? '' : 'none';
+                foldBtn.textContent = folded ? '展开' : '收起';
+                if (folded) return;
+                if (viewMode === 'pie') drawPie();
+                if (viewMode === 'day') drawDay();
+            }
+
+            // 日均里的行也能点选筛选（重画后事件绑在容器上，不用逐行绑）
+            dayBox.addEventListener('click', function (e) {
+                var row = e.target.closest ? e.target.closest('.exp-day-row') : null;
+                if (!row) return;
+                active = (active === row.dataset.cat) ? null : row.dataset.cat;
+                applyFilter();
             });
-            pieBtn.textContent = pieMode ? '条形' : '饼图';
-            applyFold();
+
+            Array.prototype.forEach.call(viewBtns, function (b) {
+                b.addEventListener('click', function () {
+                    viewMode = b.getAttribute('data-mode');
+                    localStorage.setItem('exp-cats-view', viewMode);
+                    applyView();
+                });
+            });
+            foldBtn.addEventListener('click', function () {
+                var folded = localStorage.getItem('exp-cats-fold') === '1';
+                localStorage.setItem('exp-cats-fold', folded ? '0' : '1');
+                applyView();
+            });
+            applyView();
         })();
     </script>
 }

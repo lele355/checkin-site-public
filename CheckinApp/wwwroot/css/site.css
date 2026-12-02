@@ -1150,6 +1150,32 @@ body {
 }
 .pie-pct { flex: none; font-variant-numeric: tabular-nums; color: var(--text-weak, var(--text-sub)); }
 
+/* ---------- 记账分类三视图（条形 / 饼图 / 日均） ---------- */
+.exp-views {
+  display: inline-flex; gap: 2px; padding: 2px;
+  border-radius: 999px; background: var(--bg-soft, rgba(0,0,0,.06));
+  vertical-align: middle;
+}
+.exp-view {
+  padding: 1px 9px; border-radius: 999px; cursor: pointer; user-select: none;
+  font-size: .74rem; color: var(--text-weak, var(--text-sub));
+  transition: background .18s ease, color .18s ease;
+}
+.exp-view.on { background: var(--accent); color: var(--on-accent, #fff); }
+.exp-day-head {
+  display: flex; align-items: flex-end; gap: 12px;
+  padding: 8px 0 12px; flex-wrap: wrap;
+}
+.exp-day-num {
+  font-size: 1.55rem; font-weight: 700; line-height: 1.15;
+  color: #e24b4a; font-variant-numeric: tabular-nums;
+}
+.exp-day-unit { font-size: .76rem; font-weight: 400; color: var(--text-weak, var(--text-sub)); }
+.exp-day-meta {
+  margin-left: auto; text-align: right;
+  font-size: .74rem; line-height: 1.65; color: var(--text-weak, var(--text-sub));
+}
+
 /* 统计页：数据标签统一比 .mini 更实（原来用 --text-weak 太淡，读数费劲） */
 .stat-chips { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
 .hm-legend {

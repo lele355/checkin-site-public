@@ -102,12 +102,25 @@
     {
         @* 明文框不能放 .msg 里：modal.js 会把 .msg 整个转成 Toast，input 连值一起被吞掉 *@
         <div class="row-item" style="margin-top:12px;display:flex;flex-direction:column;gap:8px;">
-            <div style="display:flex;align-items:center;gap:8px;">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
                 <span class="chip">仅显示一次</span>
                 <span class="mini">@Model.NewKeyName</span>
+                <button class="btn secondary" type="button" style="margin-left:auto;"
+                        onclick="copyFrom('api-key-plain', this)">复制 Key</button>
             </div>
-            <input style="width:100%;font-family:var(--font-mono,monospace);font-size:.85rem;"
+            <input id="api-key-plain" style="width:100%;font-family:var(--font-mono,monospace);font-size:.85rem;"
                    readonly value="@Model.NewKeyPlain" onclick="this.select();" />
+
+            @* 只给一串 cka1_… 用户还得翻文档；这里连「怎么接」一起给，复制完粘给 AI 就能用 *@
+            <div style="display:flex;align-items:center;gap:8px;margin-top:6px;">
+                <span class="mini">接入配置</span>
+                <button class="btn secondary" type="button" style="margin-left:auto;"
+                        onclick="copyFrom('mcp-guide', this)">复制给 AI</button>
+            </div>
+            <textarea id="mcp-guide" readonly rows="11"
+                      style="width:100%;font-family:var(--font-mono,monospace);font-size:.76rem;line-height:1.6;
+                             background:var(--card-soft);border:1px solid var(--border-strong);border-radius:var(--radius-sm);
+                             padding:10px 12px;color:var(--text);resize:vertical;">@Model.NewKeyMcpGuide</textarea>
         </div>
     }
 

@@ -29,6 +29,31 @@
     else location.href = '/';
   };
 
+  // ---- 一键复制（API 密钥的明文与接入配置用） ----
+  // 先走 Clipboard API；非安全上下文（老浏览器 / 局域网 http）回落到「选中 + execCommand」。
+  // 两种都不行就静默结束 —— 框里的文字本身可选中，用户还能手动 Ctrl+C。
+  window.copyFrom = function (id, btn) {
+    var el = document.getElementById(id);
+    if (!el) return;
+    var text = (typeof el.value === 'string') ? el.value : (el.textContent || '');
+    var flash = function () {
+      if (!btn) return;
+      var old = btn.textContent;
+      btn.textContent = '已复制';
+      setTimeout(function () { btn.textContent = old; }, 1500);
+    };
+    var fallback = function () {
+      el.focus();
+      if (el.select) el.select();
+      try { if (document.execCommand('copy')) flash(); } catch (e) { /* 不支持就交给用户自己复制 */ }
+    };
+    if (navigator.clipboard && window.isSecureContext) {
+      navigator.clipboard.writeText(text).then(flash, fallback);
+    } else {
+      fallback();
+    }
+  };
+
   // ---- PC 侧栏收起/展开（html[data-sidebar] 驱动 CSS，localStorage 记偏好） ----
   window.toggleSidebar = function () {
     var el = document.documentElement;

@@ -31,11 +31,12 @@ public record ApiKeyRowVm(
 /// 个人主页 —— 看的（头像/资料/加入时间/数据概览）+ 改的（昵称/邮箱/签名/密码）+ 测试数据开关。
 /// 只允许改自己的资料；UserId 一律取当前登录身份，不接受表单传入（防越权改别人）。
 /// </summary>
-public class MeModel(AppDbContext db, CurrentUser me, ApiKeyService apiKeys) : PageModel
+public class MeModel(AppDbContext db, CurrentUser me, ApiKeyService apiKeys, IConfiguration cfg) : PageModel
 {
     private readonly AppDbContext _db = db;
     private readonly CurrentUser _me = me;
     private readonly ApiKeyService _apiKeys = apiKeys;
+    private readonly IConfiguration _cfg = cfg;
 
     // ---------- 资料编辑绑定 ----------
     [BindProperty] public string DisplayName { get; set; } = "";
@@ -70,6 +71,10 @@ public class MeModel(AppDbContext db, CurrentUser me, ApiKeyService apiKeys) : P
     /// <summary>刚生成的明文 Key（TempData 一次性透传，展示后即丢）</summary>
     public string? NewKeyPlain { get; private set; }
     public string? NewKeyName { get; private set; }
+    /// <summary>MCP 服务地址：由 App:PublicUrl 拼出来（本地开发指 localhost，线上指 example.com）</summary>
+    public string McpUrl { get; private set; } = "";
+    /// <summary>刚生成 Key 时一起给出的整段接入配置（含明文，同样只展示一次）</summary>
+    public string? NewKeyMcpGuide { get; private set; }
     /// <summary>头像字：取显示名的第一个「字」（emoji/生僻字也不会被劈成半个）</summary>
     public string Avatar =>
         string.IsNullOrWhiteSpace(DisplayName) ? "我" : StringInfo.GetNextTextElement(DisplayName.Trim());
@@ -186,6 +191,39 @@ public class MeModel(AppDbContext db, CurrentUser me, ApiKeyService apiKeys) : P
         return RedirectToPage();
     }
 
+    /// <summary>MCP 端点的公开地址：配置了 App:PublicUrl 就用它（线上固定 example.com），否则回落到当前请求。</summary>
+    private string BuildMcpUrl()
+    {
+        var root = (_cfg["App:PublicUrl"] ?? "").Trim().TrimEnd('/');
+        if (root.Length == 0) root = $"{Request.Scheme}://{Request.Host}";
+        return root + "/api/mcp";
+    }
+
+    /// <summary>
+    /// 给 AI 助手的一整段接入配置 —— 与 App「API 密钥」弹层里的文案逐字一致（红线 0.1 双端一致）。
+    /// 只给一串 cka1_… 用户还得翻文档才知道往哪填；这里把地址、鉴权、"这是什么数据"、
+    /// "第一步先 tools/list" 一次写全，复制完粘进对话框就能接上。
+    /// </summary>
+    private string BuildMcpGuide(string key)
+    {
+        // JSON 结尾连着 4 个右大括号，内插原始字符串会把它们当成插值的收尾（CS9007），
+        // 所以这一行先单独拼好，再整体嵌进提示词里。
+        var json = "{\"mcpServers\":{\"checkin\":{\"type\":\"http\",\"url\":\"" + McpUrl +
+                   "\",\"headers\":{\"Authorization\":\"Bearer " + key + "\"}}}}";
+        return $$"""
+            帮我接入「Checkin 生活管理站」的 MCP 服务（Streamable HTTP）。
+
+            地址：{{McpUrl}}
+            认证：请求头 Authorization: Bearer {{key}}
+
+            这是我自己的个人生活数据库：日程、备忘、习惯打卡、记账、课表、纪念日、心情、健康等。
+            接好后先调用 tools/list 看看有哪些工具，再按需要查询或写入。
+
+            如果客户端要求 JSON 配置，用这段：
+            {{json}}
+            """;
+    }
+
     /// <summary>
     /// 生成 API 密钥：范围勾选 ∩ 本人角色权限（防表单伪造越权）；明文经 TempData 一次性透传。
     /// 管理员 Key 仅限持有 admin.data 的账号，创建即 readwrite + 全范围。
@@ -234,6 +272,9 @@ public class MeModel(AppDbContext db, CurrentUser me, ApiKeyService apiKeys) : P
         NewKeyPlain = TempData["ApiKeyNew"] as string;
         NewKeyName = TempData["ApiKeyNewName"] as string;
         CanAdminKey = _me.Has("admin.data");
+
+        McpUrl = BuildMcpUrl();
+        if (NewKeyPlain is { Length: > 0 } plain) NewKeyMcpGuide = BuildMcpGuide(plain);
 
         var mine = _me.PermissionCodes();
         var sensitive = PermissionCatalog.SensitivePerms.ToHashSet();
