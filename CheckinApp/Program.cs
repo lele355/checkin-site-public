@@ -291,5 +291,6 @@ CheckinApp.Api.NotifyApi.Map(app);
 CheckinApp.Api.GamesApi.Map(app);
 CheckinApp.Api.McpApi.Map(app);   // MCP 外部集成（API Key + 工具目录，2026-11-27）
 CheckinApp.Api.KeysApi.Map(app);  // API 密钥自助管理（App「我的」用，2026-11-27）
+CheckinApp.Api.BanksApi.Map(app); // 题库清单（刷题模块，2026-12-02）
 
 app.Run();

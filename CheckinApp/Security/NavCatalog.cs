@@ -1,7 +1,8 @@
 namespace CheckinApp.Security;
 
 /// <summary>导航项：侧栏/底部栏的渲染来源。新模块入住第 3 步：在 Items 加一行并翻 Enabled。</summary>
-public record NavItem(string Code, string Label, string Icon, string Url, string Permission, string Group, bool Enabled);
+/// <summary>AppOnly = 只在 App 显示（网页侧栏过滤掉）—— 刷题是纯 App 功能，网页没有对应页面。</summary>
+public record NavItem(string Code, string Label, string Icon, string Url, string Permission, string Group, bool Enabled, bool AppOnly = false);
 
 public static class NavCatalog
 {
@@ -11,6 +12,8 @@ public static class NavCatalog
     public const string GroupAdmin = "管理";
     /// <summary>情侣大类（2026-11-02 站主规划：情侣空间升格一级大类，双方数据互见）。</summary>
     public const string GroupLove = "情侣";
+    /// <summary>学习大类（2026-12-02 刷题入住；网页侧栏不显示，见 AppOnly）。</summary>
+    public const string GroupStudy = "学习";
 
     public static readonly List<NavItem> Items =
     [
@@ -37,7 +40,9 @@ public static class NavCatalog
         new("stats",       "统计",   "chart",    "/Stats",       "stats.use",      GroupTool, true),
         new("calc",        "计算器", "calculator","/Calculator", "calc.use",       GroupTool, true),
         new("health",      "健康",   "pulse",    "/Health",      "health.use",     GroupLife, true),
+        new("practice",    "刷题",   "book",     "/Practice",    "practice.use",   GroupStudy, true, AppOnly: true),
         new("export",      "导出",   "download", "/Export",      "export.use",     GroupTool, true),
+        new("admin-banks","题库管理", "book",  "/Admin/Banks", "admin.banks",    GroupAdmin, true),
         new("admin-users", "用户管理", "users",  "/Admin/Users", "admin.users",    GroupAdmin, true),
         new("admin-invites","邀请码", "ticket", "/Admin/Invitations", "admin.users", GroupAdmin, true),
         new("admin-roles", "角色管理", "role",   "/Admin/Roles", "admin.roles",    GroupAdmin, true),

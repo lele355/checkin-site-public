@@ -1,0 +1,25 @@
+@page
+@model CheckinApp.Pages.Practice.IndexModel
+@{
+    ViewData["Title"] = "刷题";
+}
+
+<div class="card">
+    <div class="page-head">
+        <h2>刷题</h2>
+    </div>
+
+    <p style="margin-top:14px;font-size:13.5px;line-height:1.9;color:var(--text-sub);">
+        题库需要下载到手机 App 才能使用。题库包只有 90 KB，下载一次之后做题、判分、错题记录全部在本机完成，
+        网页端不提供答题界面 —— 这样服务器只需要承担一次包分发，做题时零请求。
+    </p>
+
+    <div style="display:flex;gap:10px;margin-top:18px;flex-wrap:wrap;">
+        <a class="btn" href="/Download">@Html.Raw(Icons.Svg("download", 16)) 下载安卓客户端</a>
+        <a class="btn" href="/Admin/Banks">题库管理</a>
+    </div>
+
+    <p class="field-note" style="margin-top:16px;">
+        如果你确实需要在电脑上刷题，告诉站点管理员 —— 那需要额外做一套网页答题界面与记录同步。
+    </p>
+</div>

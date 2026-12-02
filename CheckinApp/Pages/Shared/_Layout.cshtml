@@ -144,7 +144,8 @@
     @if (Me.IsAuthenticated && nav.Count > 0)
     {
         <aside class="sidebar">
-            @foreach (var grp in nav.GroupBy(n => n.Group))
+            @* AppOnly 的项（如「刷题」）在网页没有对应页面，侧栏直接不渲染 *@
+            @foreach (var grp in nav.Where(n => !n.AppOnly).GroupBy(n => n.Group))
             {
                 <button class="nav-group" type="button" data-group="@grp.Key" aria-expanded="true" title="折叠 / 展开「@grp.Key」">
                     <span>@grp.Key</span>

@@ -1,0 +1,262 @@
+@page
+@model CheckinApp.Pages.Admin.Banks.IndexModel
+@{
+    ViewData["Title"] = "题库管理";
+    var cur = Model.Index.CurrentManifest;
+}
+
+<style>
+    /* 浏览器默认的文件选择按钮太跳，压成与站点一致的低调描边按钮 */
+    input[type=file] { font-size: 12.5px; color: var(--text-sub); }
+    input[type=file]::file-selector-button {
+        margin-right: 10px; padding: 6px 12px; border: 1px solid currentColor;
+        border-radius: 4px; background: transparent; color: inherit;
+        cursor: pointer; font-size: 12.5px;
+    }
+    input[type=file]::file-selector-button:hover { border-color: var(--accent); color: var(--text); }
+</style>
+
+<div class="card">
+    <div class="page-head">
+        <h2>题库管理</h2>
+        <span class="meta">整理稿 → 解析 → 打包 → 发布</span>
+    </div>
+
+    @if (TempData["Ok"] is string ok)
+    {
+        <div class="msg ok" style="margin-top:12px;">@ok</div>
+    }
+    @if (TempData["Err"] is string err)
+    {
+        <div class="msg error" style="margin-top:12px;">@err</div>
+    }
+
+    <div style="display:flex;gap:28px;flex-wrap:wrap;margin-top:18px;">
+        <div>
+            <div class="meta">当前版本</div>
+            <div style="font-size:20px;font-weight:600;margin-top:4px;">
+                @(cur is null ? "未发布" : "v" + cur.Version)
+            </div>
+        </div>
+        <div>
+            <div class="meta">题目数</div>
+            <div style="font-size:20px;font-weight:600;margin-top:4px;">@(cur?.QuestionCount.ToString() ?? "—")</div>
+        </div>
+        <div>
+            <div class="meta">包体积</div>
+            <div style="font-size:20px;font-weight:600;margin-top:4px;">
+                @(cur?.SizeBytes is long b ? $"{b / 1024.0:F0} KB" : "—")
+            </div>
+        </div>
+        <div>
+            <div class="meta">发布时间</div>
+            <div style="font-size:20px;font-weight:600;margin-top:4px;">
+                @(cur is null ? "—" : SiteClock.ToLocal(cur.PublishedAt.UtcDateTime).ToString("MM-dd HH:mm"))
+            </div>
+        </div>
+        <div style="flex:1;min-width:240px;">
+            <div class="meta">下载地址</div>
+            <div style="margin-top:6px;font-size:13px;word-break:break-all;">
+                @if (cur?.Url is string u)
+                {
+                    <a href="@u" target="_blank">@u</a>
+                }
+                else
+                {
+                    <span class="meta">发布后生成</span>
+                }
+            </div>
+        </div>
+    </div>
+
+    <div class="field-note" style="margin-top:16px;">
+        题目包不经过 .NET 进程：发布后由 nginx 从 <code>wwwroot/download/banks/</code> 直出，
+        App 下载一次后做题全程离线，服务器只承担「有没有新版本」这一个 1 KB 请求。
+    </div>
+</div>
+
+<div class="card" style="margin-top:16px;">
+    <div class="page-head">
+        <h3 style="margin:0;font-size:16px;">① 上传整理稿</h3>
+        <span class="meta">支持 .md / .txt；标题层级决定题型与年份</span>
+    </div>
+
+    <form method="post" asp-page-handler="Analyze" enctype="multipart/form-data">
+        <div class="field" style="margin-top:14px;">
+            <label>选择文件</label>
+            <input type="file" name="file" accept=".md,.txt,text/markdown,text/plain" />
+        </div>
+        <div style="display:flex;gap:10px;align-items:center;margin-top:12px;">
+            <button type="submit" class="btn primary">上传并解析</button>
+            <span class="meta">解析结果立刻出现在下方，不会发布。</span>
+        </div>
+    </form>
+
+    <details style="margin-top:18px;border-top:1px solid var(--border);padding-top:14px;">
+        <summary style="cursor:pointer;font-size:12.5px;color:var(--text-sub);">
+            也可以直接粘贴 / 编辑文本（当前 @(Model.Source.Length) 字符）
+        </summary>
+        <form method="post" asp-page-handler="Analyze" style="margin-top:12px;">
+            <div class="field">
+                <label>Markdown 全文</label>
+                <textarea name="markdown" rows="16" spellcheck="false"
+                          style="font-family:ui-monospace,Consolas,monospace;font-size:12.5px;line-height:1.6;">@Model.Source</textarea>
+            </div>
+            <button type="submit" class="btn" style="margin-top:10px;">保存修改并解析</button>
+        </form>
+    </details>
+</div>
+
+@if (Model.Parsed is { } p)
+{
+    <div class="card" style="margin-top:16px;">
+        <div class="page-head">
+            <h3 style="margin:0;font-size:16px;">② 解析结果</h3>
+            <span class="meta">@p.Total 题 · @p.ByYear.Count 个年份</span>
+        </div>
+
+        <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:14px;">
+            <span class="chip">选择 @(p.ByType.GetValueOrDefault(CheckinApp.Services.QuestionBank.QType.Choice))</span>
+            <span class="chip">填空 @(p.ByType.GetValueOrDefault(CheckinApp.Services.QuestionBank.QType.Blank))</span>
+            <span class="chip">判断 @(p.ByType.GetValueOrDefault(CheckinApp.Services.QuestionBank.QType.Judge))</span>
+            <span class="chip">简答 @(p.ByType.GetValueOrDefault(CheckinApp.Services.QuestionBank.QType.Essay))</span>
+            <span class="chip" style="border-color:#c9a227;">有诊断 @Model.Issues.Count</span>
+        </div>
+
+        <div class="field-note" style="margin-top:12px;">
+            年份：@string.Join("、", p.ByYear.Keys)
+            ｜ 背诵卡（填空无空位）：@p.Questions.Count(q => q.ReciteOnly)
+            ｜ 选择题未结构化：@p.Unstructured
+        </div>
+    </div>
+
+    <div class="card scroll-x" style="margin-top:16px;padding:0;">
+        <div class="page-head" style="padding:16px 16px 0;">
+            <h3 style="margin:0;font-size:16px;">③ 质检（只读）</h3>
+            <span class="meta">这里的题不阻断发布，App 会标「题面 OCR 存疑」</span>
+        </div>
+
+        @if (Model.Issues.Count == 0)
+        {
+            <div style="padding:20px 16px;">
+                <span class="meta">没有异常，全部题目都解析干净了。</span>
+            </div>
+        }
+        else
+        {
+            <table class="table" style="margin-top:12px;">
+                <thead>
+                    <tr>
+                        <th style="width:130px;">题号</th>
+                        <th style="width:70px;">年份</th>
+                        <th style="width:84px;">题型</th>
+                        <th style="width:240px;">诊断</th>
+                        <th>题干片段</th>
+                    </tr>
+                </thead>
+                <tbody>
+                @foreach (var q in Model.Issues)
+                {
+                    <tr>
+                        <td style="font-family:ui-monospace,Consolas,monospace;font-size:12px;">@q.Id</td>
+                        <td>@q.Year</td>
+                        <td style="white-space:nowrap;">@CheckinApp.Services.QuestionBank.QTypes.Label(q.Type)</td>
+                        <td style="font-size:12.5px;">@string.Join("；", q.Issues)</td>
+                        <td class="meta" style="font-size:12px;">@(q.Stem.Length > 60 ? q.Stem[..60] + "…" : q.Stem)</td>
+                    </tr>
+                }
+                </tbody>
+            </table>
+        }
+    </div>
+
+    <div class="card" style="margin-top:16px;">
+        <div class="page-head">
+            <h3 style="margin:0;font-size:16px;">④ 发布</h3>
+            <span class="meta">同一版本号重复发布会覆盖旧包</span>
+        </div>
+
+        <form method="post" asp-page-handler="Publish">
+            <div class="field-row" style="margin-top:14px;">
+                <div class="field">
+                    <label>版本号</label>
+                    <input name="version" value="@Model.DefaultVersion" autocomplete="off" required />
+                </div>
+                <div class="field">
+                    <label>最低 App 版本</label>
+                    <input name="minAppVersion" type="number" value="88" min="1" />
+                </div>
+            </div>
+            <div class="field">
+                <label>更新说明（显示在 App 的「检查更新」里）</label>
+                <input name="changelog" autocomplete="off" placeholder="例如：修正 4 处 OCR 错字" />
+            </div>
+            <div style="display:flex;gap:10px;align-items:center;margin-top:12px;">
+                <button type="submit" class="btn primary" data-confirm="确认发布 v@(Model.DefaultVersion)？">发布题库包</button>
+                <span class="meta">生成 zip + sha256，写入版本索引，并设为当前版本。</span>
+            </div>
+        </form>
+    </div>
+}
+
+<div class="card scroll-x" style="margin-top:16px;padding:0;">
+    <div class="page-head" style="padding:16px 16px 0;">
+        <h3 style="margin:0;font-size:16px;">历史版本</h3>
+        <span class="meta">保留最近 3 个包，切换只改 current 指针</span>
+    </div>
+
+    @if (Model.Index.Versions.Count == 0)
+    {
+        <div style="padding:20px 16px;">
+            <span class="meta">还没有发布过。贴整理稿 → 保存并解析 → 发布，三步就能上线。</span>
+        </div>
+    }
+    else
+    {
+        <table class="table" style="margin-top:12px;">
+            <thead>
+                <tr>
+                    <th style="width:110px;">版本</th>
+                    <th style="width:70px;">题数</th>
+                    <th style="width:80px;">体积</th>
+                    <th style="width:130px;">发布时间</th>
+                    <th>说明</th>
+                    <th style="width:150px;">操作</th>
+                </tr>
+            </thead>
+            <tbody>
+            @foreach (var v in Model.Index.Versions)
+            {
+                var isCur = v.Version == Model.Index.Current;
+                <tr>
+                    <td style="font-weight:600;">
+                        v@(v.Version)
+                        @if (isCur)
+                        {
+                            <span class="chip" style="margin-left:6px;">当前</span>
+                        }
+                    </td>
+                    <td>@v.QuestionCount</td>
+                    <td>@(v.SizeBytes is long sb ? $"{sb / 1024.0:F0} KB" : "—")</td>
+                    <td class="meta">@SiteClock.ToLocal(v.PublishedAt.UtcDateTime).ToString("MM-dd HH:mm")</td>
+                    <td class="meta" style="font-size:12.5px;">@v.Changelog</td>
+                    <td style="white-space:nowrap;">
+                        @if (v.Url is string url)
+                        {
+                            <a href="@url" target="_blank" style="margin-right:10px;">下载</a>
+                        }
+                        @if (!isCur)
+                        {
+                            <form method="post" asp-page-handler="Switch" class="inline-act"
+                                  data-confirm="把 v@(v.Version) 设为当前版本？App 下次检查更新会下发这一版。">
+                                <input type="hidden" name="version" value="@v.Version" />
+                                <button type="submit" class="link-danger">设为当前</button>
+                            </form>
+                        }
+                    </td>
+                </tr>
+            }
+            </tbody>
+        </table>
+    }
+</div>
