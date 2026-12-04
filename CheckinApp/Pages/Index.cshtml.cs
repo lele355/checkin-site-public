@@ -9,10 +9,11 @@ using Microsoft.EntityFrameworkCore;
 namespace CheckinApp.Pages;
 
 [Authorize(Policy = "perm:workbench.view")]
-public class IndexModel(AppDbContext db, CurrentUser me) : PageModel
+public class IndexModel(AppDbContext db, CurrentUser me, CoupleScope couple) : PageModel
 {
     private readonly AppDbContext _db = db;
     private readonly CurrentUser _me = me;
+    private readonly CoupleScope _couple = couple;
 
     public List<ScheduleItem> Upcoming { get; set; } = [];
     public List<MemoItem> PinnedMemos { get; set; } = [];
@@ -208,7 +209,11 @@ public class IndexModel(AppDbContext db, CurrentUser me) : PageModel
             var s = _db.CoupleSettings.FirstOrDefault();
             if (s is not null)
                 Couple = (s.Title, (today - s.StartDate.Date).Days + 1);
+            // 【2026-12-04 中期整理修】原来取的是全站最新一条（不分属主），
+            // 拿到 couples.view 的人会在工作台看到别人的私密留言。只看情侣域成员的。
+            var noteUids = _couple.MemberUids();
             LastNote = _db.LoveNotes.Include(n => n.FromUser)
+                .Where(n => noteUids.Contains(n.FromUserId))
                 .OrderByDescending(n => n.Id).FirstOrDefault();
         }
 

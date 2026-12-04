@@ -37,7 +37,9 @@ public static class McpToolCatalog
 {
     public static readonly IReadOnlyList<McpToolDef> All = Build();
 
-    public static McpToolDef? Find(string name) => All.FirstOrDefault(t => t.Name == name, null);
+    // 注：不要给 FirstOrDefault 传第二个 null 默认值 —— 那会让 TSource 被推断成 McpToolDef?，
+    //     lambda 参数 t 随之变可空、t.Name 报 CS8602（运行时无害，纯可空注解噪音）。单参重载本就返回 McpToolDef?。
+    public static McpToolDef? Find(string name) => All.FirstOrDefault(t => t.Name == name);
 
     // ---------- 参数取值 ----------
     private static string Str(JsonElement a, string n, string def = "") =>
@@ -72,8 +74,25 @@ public static class McpToolCatalog
         return (first, first.AddMonths(1));
     }
 
-    private static List<int> CoupleUids(AppDbContext db) =>
-        db.Users.Where(u => u.IsActive && u.Role!.Name == "情侣").Select(u => u.Id).ToList();
+    /// <summary>
+    /// 情侣域成员 Uid —— 带调用者身份校验。
+    ///
+    /// 【2026-12-04 中期整理修】原来这个函数只回答「谁是情侣角色」，
+    /// 不回答「调用者你是不是那两个人」，于是 get_moods / get_poop_log /
+    /// get_couple_questions / get_period_records 四个工具对任何持有对应权限码的
+    /// 非成员都返回情侣双方的全部数据（经期是全站最敏感的一类）。
+    /// 情侣空间的设计口径是「仅限指定两人，管理员不混入」，所以在入口统一把关：
+    /// 调用者不在成员集合里就直接拒绝 —— 一处改动覆盖全部四个工具。
+    /// </summary>
+    private static List<int> CoupleUids(AppDbContext db, int uid)
+    {
+        var members = db.Users
+            .Where(u => u.IsActive && u.Role != null && u.Role.Name == "情侣")
+            .Select(u => u.Id).ToList();
+        if (!members.Contains(uid))
+            throw new McpToolException("仅情侣双方可用");
+        return members;
+    }
 
     // ---------- JSON Schema 积木 ----------
     private static Dictionary<string, object> P(string type, string desc) => new()
@@ -509,7 +528,7 @@ public static class McpToolCatalog
             "couples.view", (db, c) =>
             {
                 var (from, to) = MonthRange(Str(c.Args, "month"));
-                var members = CoupleUids(db);
+                var members = CoupleUids(db, c.Uid);
                 var items = db.MoodLogs.Include(m => m.User)
                     .Where(m => members.Contains(m.UserId) && m.Date >= from && m.Date < to)
                     .OrderBy(m => m.Date).ToList()
@@ -549,7 +568,7 @@ public static class McpToolCatalog
             "couples.view", (db, c) =>
             {
                 var (from, to) = MonthRange(Str(c.Args, "month"));
-                var members = CoupleUids(db);
+                var members = CoupleUids(db, c.Uid);
                 var items = db.PoopLogs.Include(p => p.User)
                     .Where(p => members.Contains(p.UserId) && p.At >= from && p.At < to)
                     .OrderByDescending(p => p.At).Take(100).ToList()
@@ -561,7 +580,7 @@ public static class McpToolCatalog
             Schema(Props(("status", P("string", "open / answered，缺省=全部")))),
             "couples.view", (db, c) =>
             {
-                var members = CoupleUids(db);
+                var members = CoupleUids(db, c.Uid);
                 var rows = db.CoupleQuestions.Include(q => q.FromUser).Include(q => q.ToUser)
                     .Where(q => members.Contains(q.FromUserId));
                 var status = Str(c.Args, "status");
@@ -594,7 +613,7 @@ public static class McpToolCatalog
             "period.use", (db, c) =>
             {
                 var from = DayOr(Str(c.Args, "from"), DateTime.Today.AddDays(-90));
-                var members = CoupleUids(db);
+                var members = CoupleUids(db, c.Uid);
                 var items = db.PeriodRecords.Include(p => p.User)
                     .Where(p => members.Contains(p.UserId) && p.StartDate >= from)
                     .OrderByDescending(p => p.StartDate).Take(60).ToList()

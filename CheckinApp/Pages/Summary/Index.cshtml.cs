@@ -27,7 +27,7 @@ public class IndexModel(AppDbContext db, CoupleSummaryService gen) : PageModel
             .OrderByDescending(x => x.Month).ThenByDescending(x => x.IsFinal).ThenByDescending(x => x.GeneratedAt)
             .Take(60).ToList()
             .Select(x => new SView(x.Id, x.Month.ToString("yyyy年M月"), x.ScopeDays, x.IsFinal, x.Content,
-                x.GeneratedAt.AddHours(8).ToString("yyyy-MM-dd HH:mm")))
+                SiteClock.ToLocal(x.GeneratedAt).ToString("yyyy-MM-dd HH:mm")))
             .ToList();
     }
 

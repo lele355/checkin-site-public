@@ -69,14 +69,14 @@
         @if (Model.Pages > 1)
         {
             <div style="display:flex;gap:8px;justify-content:center;margin-top:12px;">
-                @if (Model.Page > 1)
+                @if (Model.PageNo > 1)
                 {
-                    <a class="btn ghost" href="?status=@Model.Status&month=@Model.Month&page=@(Model.Page - 1)">上一页</a>
+                    <a class="btn ghost" href="?status=@Model.Status&month=@Model.Month&page=@(Model.PageNo - 1)">上一页</a>
                 }
-                <span class="mini" style="align-self:center;">@Model.Page / @Model.Pages</span>
-                @if (Model.Page < Model.Pages)
+                <span class="mini" style="align-self:center;">@Model.PageNo / @Model.Pages</span>
+                @if (Model.PageNo < Model.Pages)
                 {
-                    <a class="btn ghost" href="?status=@Model.Status&month=@Model.Month&page=@(Model.Page + 1)">下一页</a>
+                    <a class="btn ghost" href="?status=@Model.Status&month=@Model.Month&page=@(Model.PageNo + 1)">下一页</a>
                 }
             </div>
         }

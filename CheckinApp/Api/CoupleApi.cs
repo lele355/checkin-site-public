@@ -97,7 +97,7 @@ public static class CoupleApi
                 id = r.Id,
                 userId = r.UserId,
                 owner = names.GetValueOrDefault(r.UserId, "?"),
-                at = r.At.AddHours(8).ToString("yyyy-MM-dd HH:mm"),   // 显示北京时间（SiteClock 口径）
+                at = SiteClock.ToLocal(r.At).ToString("yyyy-MM-dd HH:mm"),   // 显示北京时间（SiteClock 口径）
                 note = r.Note,
             }).ToList();
             // members 固定顺序（自己在前）——日历行归属固定（2026-11-02 站主定）
@@ -127,10 +127,15 @@ public static class CoupleApi
             return ApiKit.Ok(new { id = r.Id });
         });
 
-        c.MapDelete("/poop/{id:int}", (int id, AppDbContext db, [FromServices] CoupleScope couple) =>
+        // 【2026-12-04 中期整理修】两个 DELETE 原来连 uid 都没取，只按「目标是不是情侣角色」放行 ——
+        // 任何 couples.view 持有者都能删掉任意情侣成员的排便记录 / 提问。
+        // 同文件 answer 端点一直有 `r.ToUserId != uid` 校验，说明这层本来就不该省。
+        // 改成只能删自己的（提问只能删自己发起的）。
+        c.MapDelete("/poop/{id:int}", (int id, AppDbContext db, [FromServices] CoupleScope couple, HttpContext ctx) =>
         {
-            var uids = couple.MemberUids();
-            var r = db.PoopLogs.FirstOrDefault(x => x.Id == id && uids.Contains(x.UserId));
+            var uid = ApiKit.MeId(ctx);
+            if (!couple.SelfIsMember()) return ApiKit.Forbidden("仅情侣双方可用");
+            var r = db.PoopLogs.FirstOrDefault(x => x.Id == id && x.UserId == uid);
             if (r is null) return ApiKit.NotFound("记录不存在或已删除");
             db.PoopLogs.Remove(r);
             db.SaveChanges();
@@ -163,8 +168,8 @@ public static class CoupleApi
                     toId = x.ToUserId,
                     content = x.Content,
                     answer = x.Answer,
-                    askedAt = x.CreatedAt.AddHours(8).ToString("yyyy-MM-dd HH:mm"),
-                    answeredAt = x.AnsweredAt?.AddHours(8).ToString("yyyy-MM-dd HH:mm"),
+                    askedAt = SiteClock.ToLocal(x.CreatedAt).ToString("yyyy-MM-dd HH:mm"),
+                    answeredAt = x.AnsweredAt is { } aa ? SiteClock.ToLocal(aa).ToString("yyyy-MM-dd HH:mm") : null,
                     mineToAnswer = x.ToUserId == uid && x.Answer == null,
                 }).ToList();
             var unanswered = db.CoupleQuestions.Count(x => uids.Contains(x.FromUserId) && uids.Contains(x.ToUserId) && x.Answer == null);
@@ -204,10 +209,11 @@ public static class CoupleApi
             return ApiKit.Ok(new { id = r.Id });   // 必须带 data（App unwrap 的 Unit as T 会炸）
         });
 
-        c.MapDelete("/question/{id:int}", (int id, AppDbContext db, [FromServices] CoupleScope couple) =>
+        c.MapDelete("/question/{id:int}", (int id, AppDbContext db, [FromServices] CoupleScope couple, HttpContext ctx) =>
         {
-            var uids = couple.MemberUids();
-            var r = db.CoupleQuestions.FirstOrDefault(x => x.Id == id && uids.Contains(x.FromUserId));
+            var uid = ApiKit.MeId(ctx);
+            if (!couple.SelfIsMember()) return ApiKit.Forbidden("仅情侣双方可用");
+            var r = db.CoupleQuestions.FirstOrDefault(x => x.Id == id && x.FromUserId == uid);
             if (r is null) return ApiKit.NotFound("问题不存在或已删除");
             db.CoupleQuestions.Remove(r);
             db.SaveChanges();
@@ -215,8 +221,12 @@ public static class CoupleApi
         });
 
         // ==================== 月度总结（mimo 生成；每日阶段 + 月末定稿；留存可查） ====================
+        // 【2026-12-04 中期整理修】CoupleMonthlySummary 没有 UserId 列（总结是双方共享的），
+        // 原来这个端点连任何过滤都没有 → 全局读：任何 couples.view 持有者都能拉到情侣月度总结全文。
+        // 没法按 UserId 过滤，就只能靠成员身份把关。
         c.MapGet("/summaries", (AppDbContext db, [FromServices] CoupleScope couple) =>
         {
+            if (!couple.SelfIsMember()) return ApiKit.Forbidden("仅情侣双方可用");
             var rows = db.CoupleMonthlySummaries.OrderByDescending(x => x.Month).ThenByDescending(x => x.IsFinal).ThenByDescending(x => x.GeneratedAt)
                 .Take(60).ToList()
                 .Select(x => new
@@ -226,7 +236,7 @@ public static class CoupleApi
                     scopeDays = x.ScopeDays,
                     isFinal = x.IsFinal,
                     content = x.Content,
-                    generatedAt = x.GeneratedAt.AddHours(8).ToString("yyyy-MM-dd HH:mm"),
+                    generatedAt = SiteClock.ToLocal(x.GeneratedAt).ToString("yyyy-MM-dd HH:mm"),
                 }).ToList();
             return ApiKit.Ok(new { items = rows });
         });

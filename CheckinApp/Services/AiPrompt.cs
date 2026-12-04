@@ -183,7 +183,7 @@ public static class AiPrompt
 
         // 情侣域数据（2026-11-02 站主定：AI 能回答全部个人/情侣数据问题；双方互见）
         var coupleUids = db.Users
-            .Where(u => u.IsActive && u.Role.Name == "情侣")
+            .Where(u => u.IsActive && u.Role != null && u.Role.Name == "情侣")
             .Select(u => u.Id).ToList();
         if (coupleUids.Count > 1)
         {

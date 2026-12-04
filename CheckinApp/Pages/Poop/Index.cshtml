@@ -113,7 +113,7 @@
             {
                 <div class="row-item" style="display:flex;align-items:center;gap:10px;">
                     <div style="flex:1;">
-                        <div style="font-weight:600;">@r.At.AddHours(8).ToString("M月d日 HH:mm")</div>
+                        <div style="font-weight:600;">@CheckinApp.Services.SiteClock.ToLocal(r.At).ToString("M月d日 HH:mm")</div>
                         <div class="mini">@owner @if (!string.IsNullOrWhiteSpace(r.Note)) { <text>· @r.Note</text> }</div>
                     </div>
                     <form method="post" asp-page-handler="Delete" data-confirm>

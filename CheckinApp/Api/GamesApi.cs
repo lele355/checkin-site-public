@@ -377,11 +377,22 @@ public static class GamesApi
             var uid = ApiKit.MeId(ctx);
             var room = Load(db, id, key);
 
+            // 【2026-12-04 中期整理修】原本这里加过「非参与人一律拒绝」的围栏，
+            // 但复核时发现网页 Play 页明确支持旁观（状态文案里有「你在旁观这一局」）——
+            // 旁观是**功能**不是漏洞，一刀切拒绝会把网页能看、App 看不了的口径搞歪。
+            // 正确做法是放到 GameViews.Snap 里做「旁观者屏蔽」（房间码与在线状态对旁观者为空），
+            // 网页与 API 同走一个出口，不会漂移。详见 Services/GameViews.cs 的 isBystander。
+            // 懒结算那四个副作用仍然只对参与人触发 —— 旁观者不该能推进别人的计时与 AI 落子。
+            var mySide = GameViews.MySide(room, uid);
+            if (mySide != 0)
+            {
+
             // 超时懒结算 + AI 懒生成 + 黑白棋无着自动 pass + 军旗布阵超时（谁读谁触发）
             if (GameClock.Enforce(db, room)) room = Load(db, id, key);
             if (GameAi.EnsureMove(db, room)) room = Load(db, id, key);
             if (GameAi.EnsureAutoPass(db, room)) room = Load(db, id, key);
             if (ArmyChessSetup.Enforce(db, room)) room = Load(db, id, key);
+            }
 
             Touch(db, room, uid);
             return ApiKit.Ok(GameViews.Snap(room, uid));

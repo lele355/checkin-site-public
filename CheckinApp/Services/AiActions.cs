@@ -429,8 +429,22 @@ public class AiActionExecutor(AppDbContext db, CurrentUser me)
 
         // 情侣域成员（心情/排便/提问/经期双方互见）
         var coupleUids = db.Users
-            .Where(u => u.IsActive && u.Role.Name == "情侣")
+            .Where(u => u.IsActive && u.Role != null && u.Role.Name == "情侣")
             .Select(u => u.Id).ToList();
+
+        // 【2026-12-04 中期整理修】情侣域四模块（mood/poop/questions/period）原先完全没有围栏：
+        //   query_records 的登记权限是 workbench.view（普通用户默认包里有），注释写着
+        //   「总闸；执行内再按模块校验」—— 但那句校验从来没被写出来。于是任何能打开 AI 的普通用户
+        //   说一句「最近经期记录」就能读到全部情侣角色用户的经期/心情/排便/提问，这是全站最敏感的数据。
+        //   MemberUids 语义是「谁属于情侣域」，不是「你是不是情侣域成员」，所以光有权限码还不够，
+        //   必须再加一层成员身份 —— 情侣空间的设计口径就是「仅限指定两人」。
+        //   经期额外要求 period.use（PermissionCatalog 标注「仅本人数据，慎授权」）。
+        bool CoupleOk(string extraPerm = "")
+        {
+            if (!me.Has("couples.view")) return false;
+            if (extraPerm != "" && !me.Has(extraPerm)) return false;
+            return coupleUids.Contains(uid);
+        }
 
         switch (module)
         {
@@ -506,6 +520,7 @@ public class AiActionExecutor(AppDbContext db, CurrentUser me)
             }
             case "mood":
             {
+                if (!CoupleOk()) return new(false, "无权限查看情侣空间数据");
                 var rows = db.MoodLogs.Where(x => coupleUids.Contains(x.UserId) && x.Date >= since.Date)
                     .OrderByDescending(x => x.Date).Take(20).ToList();
                 var names = db.Users.Where(u => coupleUids.Contains(u.Id)).ToDictionary(u => u.Id, u => u.DisplayName);
@@ -515,6 +530,7 @@ public class AiActionExecutor(AppDbContext db, CurrentUser me)
             }
             case "poop":
             {
+                if (!CoupleOk()) return new(false, "无权限查看情侣空间数据");
                 var rows = db.PoopLogs.Where(x => coupleUids.Contains(x.UserId) && x.At >= since).ToList();
                 var names = db.Users.Where(u => coupleUids.Contains(u.Id)).ToDictionary(u => u.Id, u => u.DisplayName);
                 var per = rows.GroupBy(x => x.UserId).Select(g => $"{names.GetValueOrDefault(g.Key, "?")} {g.Count()} 次").ToList();
@@ -522,6 +538,7 @@ public class AiActionExecutor(AppDbContext db, CurrentUser me)
             }
             case "questions":
             {
+                if (!CoupleOk()) return new(false, "无权限查看情侣空间数据");
                 var rows = db.CoupleQuestions.Where(x => coupleUids.Contains(x.FromUserId) && x.CreatedAt >= since)
                     .OrderByDescending(x => x.CreatedAt).Take(15).ToList();
                 var unanswered = db.CoupleQuestions.Count(x => coupleUids.Contains(x.FromUserId) && x.Answer == null);
@@ -530,6 +547,7 @@ public class AiActionExecutor(AppDbContext db, CurrentUser me)
             }
             case "period":
             {
+                if (!CoupleOk("period.use")) return new(false, "无权限查看经期数据");
                 var rows = db.PeriodRecords.Where(x => coupleUids.Contains(x.UserId) && x.StartDate >= since.Date)
                     .OrderByDescending(x => x.StartDate).Take(10).ToList();
                 var names = db.Users.Where(u => coupleUids.Contains(u.Id)).ToDictionary(u => u.Id, u => u.DisplayName);
@@ -572,13 +590,23 @@ public class AiActionExecutor(AppDbContext db, CurrentUser me)
             end = e0.Date;
         }
         // 归属：情侣域内可给对方记（红线：情侣互见边界）
+        //
+        // 【2026-12-04 中期整理修】原来这里只校验「目标是不是情侣角色」，
+        // 完全不校验**调用者自己**有没有权限、是不是情侣成员 —— 比读接口还宽松：
+        // 任何能打开 AI 的普通用户都能给任意情侣角色用户写入经期记录。
+        // 现在补上与 QueryRecords 同口径的双层围栏：period.use + 调用者是情侣域成员。
+        var coupleUids = db.Users
+            .Where(u => u.IsActive && u.Role != null && u.Role.Name == "情侣")
+            .Select(u => u.Id).ToList();
+        if (!me.Has("period.use") || !coupleUids.Contains(uid))
+            return new(false, "无权限记录经期数据");
+
         var owner = uid;
         var ownerRaw = Str(a, "user_id", 8);
         if (ownerRaw != "" && int.TryParse(ownerRaw, out var ow))
         {
-            var isMember = db.Users.Any(u => u.Id == ow && u.IsActive &&
-                u.Role.Name == "情侣");
-            if (!isMember) return new(false, "只能为自己或对方记录");
+            // 目标也必须在情侣域内（且不能越出这两个人）
+            if (!coupleUids.Contains(ow)) return new(false, "只能为自己或对方记录");
             owner = ow;
         }
         db.PeriodRecords.Add(new Models.PeriodRecord

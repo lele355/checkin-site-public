@@ -13,22 +13,31 @@ namespace CheckinApp.Pages.LoveNotes;
 /// 双方互见，只能删自己的。
 /// </summary>
 [Authorize(Policy = "perm:couples.view")]
-public class IndexModel(AppDbContext db, CurrentUser me) : PageModel
+public class IndexModel(AppDbContext db, CurrentUser me, CoupleScope couple) : PageModel
 {
     private readonly AppDbContext _db = db;
     private readonly CurrentUser _me = me;
+    private readonly CoupleScope _couple = couple;
 
     public List<LoveNote> Notes { get; private set; } = [];
 
     [BindProperty] public string NoteContent { get; set; } = "";
     public string? Error { get; private set; }
 
-    public void OnGet()
+    public IActionResult OnGet()
     {
+        // 【2026-12-04 中期整理修】小纸条是情侣域数据，原来这里全表扫描：
+        // 任何拿到 couples.view 的人（哪怕根本不是那两个人）都能读到**全站所有用户**的私密留言。
+        // 双重围栏：① 调用者必须真的是情侣成员；② 查询按情侣域成员过滤。
+        // （与 Couples/Index、工作台的 LastNote 三处一起改的 —— 原来这三处都漏了。）
+        if (!_couple.SelfIsMember()) return RedirectToPage("/Index");
+        var uids = _couple.MemberUids();
         Notes = _db.LoveNotes.Include(n => n.FromUser)
+            .Where(n => uids.Contains(n.FromUserId))
             .OrderByDescending(n => n.CreatedAt)
             .Take(100)
             .ToList();
+        return Page();
     }
 
     public IActionResult OnPost()

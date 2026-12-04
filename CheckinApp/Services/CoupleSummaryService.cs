@@ -88,7 +88,7 @@ public class CoupleSummaryHostedService(
     {
         try
         {
-            var now = DateTime.UtcNow.AddHours(8);   // 北京时间
+            var now = SiteClock.Now;   // 北京时间
             using var scope = _sp.CreateScope();
             var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
             var gen = scope.ServiceProvider.GetRequiredService<CoupleSummaryService>();

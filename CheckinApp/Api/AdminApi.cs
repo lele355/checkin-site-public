@@ -280,17 +280,28 @@ public static class AdminApi
     }
 
     // ---------- 私有 ----------
+    /// <summary>
+    /// 把角色的权限集合改成 codes —— diff 写法。
+    ///
+    /// 【2026-12-04 中期整理修】原来是 RemoveRange(全部) + Add(选中的) + 一次 SaveChanges。
+    /// RolePermission 是复合主键 (RoleId, PermissionId)，EF 按 EntityState 排序时
+    /// Added(0) 先于 Deleted(2)，INSERT 早于 DELETE → 新旧交集撞唯一约束 → DbUpdateException → 500。
+    /// （与 Pages/Admin/Roles/Edit.cshtml.cs 是同一个 bug，两处一起改的。）
+    /// 改成只删真正移除的、只加真正新增的：交集行完全不碰，冲突无从发生。
+    /// </summary>
     private static void ApplyPerms(AppDbContext db, int roleId, string[]? codes)
     {
         var existing = db.RolePermissions.Where(rp => rp.RoleId == roleId).ToList();
-        db.RolePermissions.RemoveRange(existing);
 
-        if (codes is { Length: > 0 })
-        {
-            var ids = db.Permissions.Where(p => codes.Contains(p.Code)).Select(p => p.Id).ToList();
-            foreach (var pid in ids.Distinct())
-                db.RolePermissions.Add(new RolePermission { RoleId = roleId, PermissionId = pid });
-        }
+        var wantedIds = codes is { Length: > 0 }
+            ? db.Permissions.Where(p => codes.Contains(p.Code)).Select(p => p.Id).Distinct().ToHashSet()
+            : [];
+
+        foreach (var rp in existing.Where(rp => !wantedIds.Contains(rp.PermissionId)))
+            db.RolePermissions.Remove(rp);
+        foreach (var pid in wantedIds.Where(pid => existing.All(rp => rp.PermissionId != pid)))
+            db.RolePermissions.Add(new RolePermission { RoleId = roleId, PermissionId = pid });
+
         db.SaveChanges();
     }
 

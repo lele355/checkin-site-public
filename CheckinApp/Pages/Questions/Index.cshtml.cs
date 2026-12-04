@@ -22,7 +22,7 @@ public class IndexModel(AppDbContext db, CurrentUser me, CoupleScope couple) : P
 
     public List<QView> Items { get; private set; } = [];
     public int Total { get; private set; }
-    public int Page { get; private set; } = 1;
+    public int PageNo { get; private set; } = 1;
     public int Pages { get; private set; } = 1;
     public int Unanswered { get; private set; }
     public string Status { get; private set; } = "all";
@@ -40,7 +40,7 @@ public class IndexModel(AppDbContext db, CurrentUser me, CoupleScope couple) : P
         MyUid = uid;
         Status = status ?? "all";
         Month = month;
-        Page = page;
+        PageNo = page;
 
         var uids = _couple.MemberUids();
         var q = _db.CoupleQuestions.Where(x => uids.Contains(x.FromUserId) && uids.Contains(x.ToUserId));
@@ -51,18 +51,18 @@ public class IndexModel(AppDbContext db, CurrentUser me, CoupleScope couple) : P
 
         Total = q.Count();
         Pages = Math.Max(1, (Total + 19) / 20);
-        Page = Math.Clamp(Page, 1, Pages);
+        PageNo = Math.Clamp(PageNo, 1, Pages);
 
         var names = _db.Users.Where(u => uids.Contains(u.Id)).ToDictionary(u => u.Id, u => u.DisplayName);
         Items = q.OrderByDescending(x => x.CreatedAt)
-            .Skip((Page - 1) * 20).Take(20).ToList()
+            .Skip((PageNo - 1) * 20).Take(20).ToList()
             .Select(x => new QView(
                 x.Id,
                 names.GetValueOrDefault(x.FromUserId, "?"), x.FromUserId,
                 names.GetValueOrDefault(x.ToUserId, "?"), x.ToUserId,
                 x.Content, x.Answer,
-                x.CreatedAt.AddHours(8).ToString("MM-dd HH:mm"),
-                x.AnsweredAt?.AddHours(8).ToString("MM-dd HH:mm"),
+                SiteClock.ToLocal(x.CreatedAt).ToString("MM-dd HH:mm"),
+                x.AnsweredAt is { } aq ? SiteClock.ToLocal(aq).ToString("MM-dd HH:mm") : null,
                 x.ToUserId == uid && x.Answer == null))
             .ToList();
         Unanswered = _db.CoupleQuestions.Count(x => uids.Contains(x.FromUserId) && uids.Contains(x.ToUserId) && x.Answer == null);
@@ -71,9 +71,9 @@ public class IndexModel(AppDbContext db, CurrentUser me, CoupleScope couple) : P
     public IActionResult OnPostAsk()
     {
         if (_me.UserId is not int uid) return RedirectToPage("/Login");
-        if (string.IsNullOrWhiteSpace(AskContent)) { Error = "问题不能为空。"; OnGet(Status, Month, Page); return Page(); }
+        if (string.IsNullOrWhiteSpace(AskContent)) { Error = "问题不能为空。"; OnGet(Status, Month, PageNo); return Page(); }
         var to = _couple.PartnerUid();
-        if (to is null) { Error = "还没有对方。"; OnGet(Status, Month, Page); return Page(); }
+        if (to is null) { Error = "还没有对方。"; OnGet(Status, Month, PageNo); return Page(); }
         _db.CoupleQuestions.Add(new CoupleQuestion
         {
             FromUserId = uid,
@@ -82,13 +82,13 @@ public class IndexModel(AppDbContext db, CurrentUser me, CoupleScope couple) : P
             CreatedAt = DateTime.UtcNow,
         });
         _db.SaveChanges();
-        return RedirectToPage(new { status = Status, month = Month, page = Page });
+        return RedirectToPage(new { status = Status, month = Month, page = PageNo });
     }
 
     public IActionResult OnPostAnswer()
     {
         if (_me.UserId is not int uid) return RedirectToPage("/Login");
-        if (string.IsNullOrWhiteSpace(AnswerContent)) return RedirectToPage(new { status = Status, month = Month, page = Page });
+        if (string.IsNullOrWhiteSpace(AnswerContent)) return RedirectToPage(new { status = Status, month = Month, page = PageNo });
         var r = _db.CoupleQuestions.FirstOrDefault(x => x.Id == AnswerId && x.ToUserId == uid);
         if (r is not null)
         {
@@ -96,14 +96,16 @@ public class IndexModel(AppDbContext db, CurrentUser me, CoupleScope couple) : P
             r.AnsweredAt = DateTime.UtcNow;
             _db.SaveChanges();
         }
-        return RedirectToPage(new { status = Status, month = Month, page = Page });
+        return RedirectToPage(new { status = Status, month = Month, page = PageNo });
     }
 
     public IActionResult OnPostDelete(int id)
     {
+        // 【2026-12-04 中期整理补】登录身份断言（同 Poop，口径统一）
+        if (_me.UserId is not int uid) return RedirectToPage("/Login");
         var uids = _couple.MemberUids();
         var r = _db.CoupleQuestions.FirstOrDefault(x => x.Id == id && uids.Contains(x.FromUserId));
         if (r is not null) { _db.CoupleQuestions.Remove(r); _db.SaveChanges(); }
-        return RedirectToPage(new { status = Status, month = Month, page = Page });
+        return RedirectToPage(new { status = Status, month = Month, page = PageNo });
     }
 }

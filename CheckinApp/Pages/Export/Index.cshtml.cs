@@ -45,11 +45,16 @@ public class IndexModel(AppDbContext db, CurrentUser me) : PageModel
         {
             exportedAt = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"),
             user = _me.DisplayName,
+            // 【2026-12-04 中期整理补】备份覆盖范围说明 + 两处刻意的「不导出」
+            note = "个人数据备份。以下内容不导出：① 邮箱授权码（密文，恢复后需重新填写）；"
+                 + "② AI 对话里的图片二进制（体积大且可重新上传，文字内容照常导出）。",
             schedules = _db.Schedules.AsNoTracking().Where(x => x.UserId == uid).ToList(),
             memos = _db.Memos.AsNoTracking().Where(x => x.UserId == uid).ToList(),
             habits = _db.Habits.AsNoTracking().Where(x => x.UserId == uid).ToList(),
             habitCheckins = _db.HabitCheckins.AsNoTracking().Where(x => x.UserId == uid).ToList(),
             courses = _db.Courses.AsNoTracking().Where(x => x.UserId == uid).ToList(),
+            // 学期（课程表的时间轴；不导的话恢复后课程全部悬空）
+            semesters = _db.Semesters.AsNoTracking().Where(x => x.UserId == uid).ToList(),
             anniversaries = _db.Anniversaries.AsNoTracking().Where(x => x.UserId == uid).ToList(),
             expenses = _db.Expenses.AsNoTracking().Where(x => x.UserId == uid).ToList()
                 .Select(x => new
@@ -66,6 +71,53 @@ public class IndexModel(AppDbContext db, CurrentUser me) : PageModel
             periodRecords = _db.PeriodRecords.AsNoTracking().Where(x => x.UserId == uid).ToList(),
             myBoardMessages = _db.BoardMessages.AsNoTracking().Where(x => x.UserId == uid).ToList(),
             myLoveNotes = _db.LoveNotes.AsNoTracking().Where(x => x.FromUserId == uid).ToList(),
+
+            // ---------- 情侣域（2026-12-04 补；原来整个漏了）----------
+            moodLogs = _db.MoodLogs.AsNoTracking().Where(x => x.UserId == uid).ToList(),
+            poopLogs = _db.PoopLogs.AsNoTracking().Where(x => x.UserId == uid).ToList(),
+            // 提问是双向的：我问的 + 问我的 都要导，否则恢复后对不上
+            coupleQuestions = _db.CoupleQuestions.AsNoTracking()
+                .Where(x => x.FromUserId == uid || x.ToUserId == uid).ToList(),
+            // 月度总结没有 UserId 列（情侣双方共享），情侣域就这两个人，全导
+            coupleMonthlySummaries = _db.CoupleMonthlySummaries.AsNoTracking().ToList(),
+
+            // ---------- 健康（2026-12-04 补；原来整个漏了）----------
+            healthBindings = _db.HealthBindings.AsNoTracking().Where(x => x.UserId == uid)
+                .ToList().Select(x => new
+                {
+                    x.Id, x.UserId, x.BridgeBindingKey, x.DisplayName, x.Status,
+                    x.SyncCursor, x.LastSyncAt, x.LastSyncError, x.CreatedAt,
+                }).ToList(),
+            healthDaily = _db.HealthDailies.AsNoTracking().Where(x => x.UserId == uid).ToList(),
+            healthHourly = _db.HealthHourlies.AsNoTracking().Where(x => x.UserId == uid).ToList(),
+            healthWeightLogs = _db.HealthWeightLogs.AsNoTracking().Where(x => x.UserId == uid).ToList(),
+
+            // ---------- AI 对话（2026-12-04 补）----------
+            // 显式投影，**不含 ImageData**：单图 5MB、60 条就能把备份撑到几百 MB，
+            // 而且图片丢了可以重新上传，不值得为它让备份文件传不动。
+            aiMessages = _db.AiMessages.AsNoTracking().Where(x => x.UserId == uid)
+                .ToList().Select(x => new
+                {
+                    x.Id, x.UserId, x.Role, x.Content, x.ImageMime, x.ActionsJson,
+                    x.CoupleChat, x.CreatedAt,
+                }).ToList(),
+
+            // ---------- 邮件（2026-12-04 补）----------
+            // 账号配置导出，但 AuthCodeEnc **不导**：备份文件一旦外泄，密文 + 那把兜底密钥
+            // 就等于明文授权码。恢复后让用户重新填一次授权码更安全。
+            emailAccounts = _db.EmailAccounts.AsNoTracking().Where(x => x.UserId == uid)
+                .ToList().Select(x => new
+                {
+                    x.Id, x.UserId, x.DisplayName, x.Address, x.Provider,
+                    x.ImapHost, x.ImapPort, x.SmtpHost, x.SmtpPort,
+                    AuthCodeEnc = "",   // 刻意留空，见上方 note
+                    x.LastSyncAt, x.LastSyncError, x.SyncDays, x.SyncCount, x.CreatedAt,
+                }).ToList(),
+            emailMessages = _db.EmailMessages.AsNoTracking().Where(x => x.UserId == uid).ToList(),
+
+            // ---------- 其它（2026-12-04 补）----------
+            gameScores = _db.GameScores.AsNoTracking().Where(x => x.UserId == uid).ToList(),
+            notifySettings = _db.NotifySettings.AsNoTracking().Where(x => x.UserId == uid).ToList(),
         };
         var bytes = JsonSerializer.SerializeToUtf8Bytes(data, JsonOpt);
         return File(bytes, "application/json", $"我的数据备份-{DateTime.Now:yyyyMMdd}.json");
@@ -107,6 +159,40 @@ public class IndexModel(AppDbContext db, CurrentUser me) : PageModel
                 }).ToList(),
             expenseGroups = _db.ExpenseGroups.AsNoTracking().ToList(),
             periodRecords = _db.PeriodRecords.AsNoTracking().ToList(),
+
+            // ---------- 2026-12-04 补齐（与个人备份同一口径）----------
+            semesters = _db.Semesters.AsNoTracking().ToList(),
+            moodLogs = _db.MoodLogs.AsNoTracking().ToList(),
+            poopLogs = _db.PoopLogs.AsNoTracking().ToList(),
+            coupleQuestions = _db.CoupleQuestions.AsNoTracking().ToList(),
+            coupleMonthlySummaries = _db.CoupleMonthlySummaries.AsNoTracking().ToList(),
+            healthBindings = _db.HealthBindings.AsNoTracking()
+                .ToList().Select(x => new
+                {
+                    x.Id, x.UserId, x.BridgeBindingKey, x.DisplayName, x.Status,
+                    x.SyncCursor, x.LastSyncAt, x.LastSyncError, x.CreatedAt,
+                }).ToList(),
+            healthDaily = _db.HealthDailies.AsNoTracking().ToList(),
+            healthHourly = _db.HealthHourlies.AsNoTracking().ToList(),
+            healthWeightLogs = _db.HealthWeightLogs.AsNoTracking().ToList(),
+            // 不含 ImageData（体积）；不含 AuthCodeEnc（授权码密文，备份外泄即等于明文）
+            aiMessages = _db.AiMessages.AsNoTracking()
+                .ToList().Select(x => new
+                {
+                    x.Id, x.UserId, x.Role, x.Content, x.ImageMime, x.ActionsJson,
+                    x.CoupleChat, x.CreatedAt,
+                }).ToList(),
+            emailAccounts = _db.EmailAccounts.AsNoTracking()
+                .ToList().Select(x => new
+                {
+                    x.Id, x.UserId, x.DisplayName, x.Address, x.Provider,
+                    x.ImapHost, x.ImapPort, x.SmtpHost, x.SmtpPort,
+                    AuthCodeEnc = "",
+                    x.LastSyncAt, x.LastSyncError, x.SyncDays, x.SyncCount, x.CreatedAt,
+                }).ToList(),
+            emailMessages = _db.EmailMessages.AsNoTracking().ToList(),
+            gameScores = _db.GameScores.AsNoTracking().ToList(),
+            notifySettings = _db.NotifySettings.AsNoTracking().ToList(),
         };
         var bytes = JsonSerializer.SerializeToUtf8Bytes(data, JsonOpt);
         return File(bytes, "application/json", $"全站备份-{DateTime.Now:yyyyMMdd}.json");

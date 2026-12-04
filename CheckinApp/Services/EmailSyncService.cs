@@ -95,7 +95,13 @@ public class EmailSyncService(AppDbContext db, EmailCrypto crypto)
                 // 会返回很长的预览甚至整封正文，MimeKit 解析响应时就整段进内存，
                 // 事后截断来不及 —— 这正是 edu 邮箱 OOM 而 QQ 没事的原因。
                 // 摘要改用 Subject（Envelope 自带，很轻）。
-                var summaries = await inbox.FetchAsync(uids,
+                // ⚠️ 传的是 batch 不是 uids —— 2026-12-04 中期整理修：
+                //    原来这行传的是全量 uids，于是「分批」只是空转：每批都把全部 UID 拉一遍、
+                //    再把全部摘要 Add 进 db.EmailMessages，第 2 批起就撞 (AccountId,Folder,Uid) 唯一索引
+                //    → DbUpdateException → 整次同步失败并写 LastSyncError。也就是说只要一次有 >10 封新信，
+                //    手动同步、网页同步、后台定时同步三条路径全部废掉；added 计数还被放大 n/10 倍。
+                //    传 batch 后各批 UID 互不重叠，分批才真的成立（内存峰值也随之降下来）。
+                var summaries = await inbox.FetchAsync(batch,
                     MessageSummaryItems.Flags | MessageSummaryItems.Envelope |
                     MessageSummaryItems.InternalDate | MessageSummaryItems.Size, ct);
                 foreach (var s in summaries)
@@ -132,6 +138,12 @@ public class EmailSyncService(AppDbContext db, EmailCrypto crypto)
             ac.LastSyncAt = DateTime.UtcNow;
             ac.LastSyncError = "";
             await db.SaveChangesAsync(ct);
+
+            // 【2026-12-04 站主要求】每个邮箱本地最多留最新 100 封，超出直接删。
+            // 邮件正文按需拉取（点开才拉），但摘要行本身也占库：10 人站 × 每账号几百封会
+            // 把 SQLite 撑大、列表查询变慢，而旧信在服务端本来就能重新拉。
+            // 只删本账号 INBOX 的最旧若干封，保留最新 MaxStoredMessages 封。
+            await TrimOldMessagesAsync(db, ac, ct);
             await client.DisconnectAsync(true, ct);
             return new(true, added, "");
         }
@@ -180,7 +192,16 @@ public class EmailSyncService(AppDbContext db, EmailCrypto crypto)
             var mime = await client.Inbox.GetMessageAsync(new UniqueId((uint)msg.Uid), ct);
             var body = mime.TextBody ?? "";
             if (string.IsNullOrWhiteSpace(body) && !string.IsNullOrEmpty(mime.HtmlBody))
-                body = ToPlainText(mime.HtmlBody);
+            {
+                // 【2026-12-04 中期整理修】顺序反了：原来先 ToPlainText 跑完 5 条正则、才做 100KB 截断 ——
+                // 一封几十 MB 的 HTML 邮件会先被完整转换一遍（中间态字符串是原文的数倍），2G 小机器直接 OOM。
+                // 截断必须**在转换之前**，把喂给正则的输入量先卡死。
+                // 200KB 是给「标签膨胀」留的余量：HTML 标签比纯文本多得多，
+                // 200KB 的 HTML 转成纯文本通常远小于 100KB，最后那道 100KB 截断仍然生效。
+                var html = mime.HtmlBody;
+                if (html.Length > 200_000) html = html[..200_000];
+                body = ToPlainText(html);
+            }
             body = body.Trim();
             if (body.Length > 100_000) body = body[..100_000] + "\n\n…（正文过长，已截断）";
 
@@ -259,15 +280,44 @@ public class EmailSyncService(AppDbContext db, EmailCrypto crypto)
     private static bool HasAttachment(long sizeBytes) => sizeBytes > 100 * 1024;
 
     /// <summary>HTML → 纯文本：去标签解实体。正文只以纯文本呈现，天然免疫邮件里的 XSS。</summary>
+    /// <summary>
+    /// 正则全部预编译 + NonBacktracking（2026-12-04 中期整理修）。
+    ///
+    /// 【为什么要改】原来 5 条正则是每次调用现编的（Regex 内部有缓存但不保证命中），且都没开
+    /// NonBacktracking。第一条 `&lt;(script|style)[\s\S]*?&lt;/\1&gt;` 同时用了**反向引用 + 懒惰量词**：
+    /// 攻击者构造 `&lt;script&gt;` + 大量 `&lt;/script`（故意不闭合 `&gt;`）就能触发灾难性回溯，
+    /// 一封几十 MB 的邮件能让 2G 小机器的 CPU 跑满几十分钟。
+    /// NonBacktracking 保证线性时间复杂度，代价是不支持反向引用 —— 所以第一条改成两条
+    /// 「各自匹配」的等价写法（script 与 style 分开），语义一样但没有反向引用。
+    /// </summary>
+    private static readonly System.Text.RegularExpressions.Regex RxScript = new(
+        @"<script[\s\S]*?</script\s*>", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled | System.Text.RegularExpressions.RegexOptions.NonBacktracking);
+
+    private static readonly System.Text.RegularExpressions.Regex RxStyle = new(
+        @"<style[\s\S]*?</style\s*>", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled | System.Text.RegularExpressions.RegexOptions.NonBacktracking);
+
+    private static readonly System.Text.RegularExpressions.Regex RxBreaks = new(
+        @"<br\s*/?>|</p>|</div>|</tr>|</h[1-6]>", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled | System.Text.RegularExpressions.RegexOptions.NonBacktracking);
+
+    private static readonly System.Text.RegularExpressions.Regex RxTags = new(
+        @"<[^>]+>", System.Text.RegularExpressions.RegexOptions.Compiled | System.Text.RegularExpressions.RegexOptions.NonBacktracking);
+
+    private static readonly System.Text.RegularExpressions.Regex RxSpaces = new(
+        @"[ \t　]+", System.Text.RegularExpressions.RegexOptions.Compiled | System.Text.RegularExpressions.RegexOptions.NonBacktracking);
+
+    private static readonly System.Text.RegularExpressions.Regex RxBlankLines = new(
+        @"\n{3,}", System.Text.RegularExpressions.RegexOptions.Compiled | System.Text.RegularExpressions.RegexOptions.NonBacktracking);
+
     public static string ToPlainText(string html)
     {
         if (string.IsNullOrEmpty(html)) return "";
-        var t = System.Text.RegularExpressions.Regex.Replace(html, @"<(script|style)[\s\S]*?</\1>", " ", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-        t = System.Text.RegularExpressions.Regex.Replace(t, @"<br\s*/?>|</p>|</div>|</tr>|</h[1-6]>", "\n", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-        t = System.Text.RegularExpressions.Regex.Replace(t, @"<[^>]+>", " ");
+        var t = RxScript.Replace(html, " ");
+        t = RxStyle.Replace(t, " ");
+        t = RxBreaks.Replace(t, "\n");
+        t = RxTags.Replace(t, " ");
         t = System.Net.WebUtility.HtmlDecode(t);
-        t = System.Text.RegularExpressions.Regex.Replace(t, @"[ \t　]+", " ");
-        t = System.Text.RegularExpressions.Regex.Replace(t, @"\n{3,}", "\n\n");
+        t = RxSpaces.Replace(t, " ");
+        t = RxBlankLines.Replace(t, "\n\n");
         return t.Trim();
     }
 
@@ -298,4 +348,36 @@ public class EmailSyncService(AppDbContext db, EmailCrypto crypto)
         ServiceNotConnectedException => "IMAP 连接中断",
         _ => ex.Message,
     };
+
+    /// <summary>
+    /// 每个邮箱本地最多保留的邮件数（2026-12-04 站主要求：上限 100 封，多的直接删）。
+    /// 同时也是全局同步范围 sync-count 的上限 —— 同步得再多，库里也只留这么多。
+    /// </summary>
+    public const int MaxStoredMessages = 100;
+
+    /// <summary>
+    /// 删掉本账号 INBOX 里超出上限的最旧邮件。
+    ///
+    /// 为什么敢直接删：邮件正文本来就是「点开才拉」（不在库里），库里只有信头摘要；
+    /// 旧信在服务端始终能重新拉回来。所以删旧行不丢数据，只是不占库。
+    /// 按 SentAt 倒序保留最新 N 封 —— 用 Id 兜底排序，防止同秒多封时顺序不稳。
+    /// </summary>
+    private static async Task TrimOldMessagesAsync(AppDbContext db, EmailAccount ac, CancellationToken ct)
+    {
+        var keepIds = await db.EmailMessages
+            .Where(m => m.AccountId == ac.Id && m.Folder == "INBOX")
+            .OrderByDescending(m => m.SentAt).ThenByDescending(m => m.Id)
+            .Select(m => m.Id)
+            .Take(MaxStoredMessages)
+            .ToListAsync(ct);
+
+        var keepSet = keepIds.ToHashSet();
+        var old = await db.EmailMessages
+            .Where(m => m.AccountId == ac.Id && m.Folder == "INBOX" && !keepSet.Contains(m.Id))
+            .ToListAsync(ct);
+
+        if (old.Count == 0) return;
+        db.EmailMessages.RemoveRange(old);
+        await db.SaveChangesAsync(ct);
+    }
 }

@@ -108,18 +108,34 @@ public static class AuthApi
 
             try
             {
+                // 【2026-12-04 中期整理修】与 Pages/Register.cshtml.cs 同一个 TOCTOU：
+                // 「查邀请码没被用过 → 建号 → 再标记」两步之间没有原子性，两个并发请求都能通过，
+                // 一个邀请码能注册出两个账号。改成事务 + 条件更新 + 检查影响行数。
+                await using var tx = await db.Database.BeginTransactionAsync();
+
                 db.Users.Add(user);
                 await db.SaveChangesAsync();
+
+                var claimed = await db.Invitations
+                    .Where(i => i.Id == invite.Id && i.UsedAt == null && !i.Revoked)
+                    .ExecuteUpdateAsync(s => s
+                        .SetProperty(i => i.UsedAt, now)
+                        .SetProperty(i => i.UsedByUserId, user.Id));
+
+                if (claimed == 0)
+                {
+                    await tx.RollbackAsync();
+                    db.Entry(user).State = EntityState.Detached;
+                    return ApiKit.Err("这个邀请码刚刚被别人用掉了，请找管理员要一个新的");
+                }
+
+                await tx.CommitAsync();
             }
             catch (DbUpdateException)
             {
                 db.Entry(user).State = EntityState.Detached;
                 return ApiKit.Err("用户名刚被别人用了，换一个再试");
             }
-
-            invite.UsedAt = now;
-            invite.UsedByUserId = user.Id;
-            await db.SaveChangesAsync();
 
             return ApiKit.Ok(new { id = user.Id, username = user.Username, displayName = user.DisplayName });
         }).AllowAnonymous();
@@ -249,6 +265,9 @@ public static class AuthApi
                 version = v["ClientVersion"] ?? "2.0.0",
                 versionCode = int.TryParse(v["ClientVersionCode"], out var c) ? c : 2,
                 url = v["ClientApk"] ?? "/download/app-release.apk",
+                // 【2026-12-04 中期整理补】APK 完整性指纹：App 下载完必须比对，不符则拒绝安装。
+                // 空串 = 服务端没配，App 侧会拒绝安装（不是跳过）—— 见 UpdateKit.download。
+                sha256 = v["ClientApkSha256"] ?? "",
                 notes = v["ClientNotes"] ?? "",
                 // 两个备案号都随接口下发：法规要求「关于/设置」页显著位置标注，
                 // 但号一旦要更正（补正、换号）就得重新发版，所以不写死在 APK 里。

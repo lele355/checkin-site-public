@@ -16,6 +16,9 @@ public static class HealthApi
 {
     public static void Map(WebApplication app)
     {
+        // 【2026-12-04 中期整理】这三处后台任务原来 catch 完全静默：失败在后台发生，
+        // 没有任何日志，线上排查「为什么健康数据不更新」时无从下手。补 Warning 级日志。
+        var logger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("HealthApi");
         var g = app.MapGroup("/api/v1/health").RequireAuthorization("perm:health.use");
 
         // ---------- 绑定 ----------
@@ -106,7 +109,9 @@ public static class HealthApi
                         var sync2 = new HealthSyncService(db2, sp.GetRequiredService<IHttpClientFactory>(), opt);
                         await sync2.SyncCoreAsync(b2, forceLookback: true, default);
                     }
-                    catch { /* 后台首拉失败由定时同步兜底 */ }
+                    catch (Exception ex) { /* 后台首拉失败由定时同步兜底 */
+                        logger.LogWarning(ex, "健康绑定 {Binding} 首次同步失败（后台任务）", b.Id);
+                    }
                 });
                 return ApiKit.Ok(new { status = "active", miUserId = b.MiUserId });
             }
@@ -165,7 +170,9 @@ public static class HealthApi
                     if (o2.BridgeToken.Length > 0) req2.Headers.Authorization = new("Bearer", o2.BridgeToken);
                     await http2.SendAsync(req2);
                 }
-                catch { /* bridge 清理失败也无妨：本地已解绑，残留 session 下次绑定时人工清 */ }
+                catch (Exception ex) { /* bridge 清理失败也无妨：本地已解绑，残留 session 下次绑定时人工清 */
+                    logger.LogWarning(ex, "解绑后清理 bridge session 失败（本地已解绑，残留由下次绑定时人工清）");
+                }
             });
             return ApiKit.Ok();
         });
@@ -197,6 +204,8 @@ public static class HealthApi
                 spo2Avg = Math.Round(d.Spo2Avg, 1), stressAvg = Math.Round(d.StressAvg, 1),
                 sleepMinutes = d.SleepMinutes, sleepScore = Math.Round(d.SleepScore, 1),
                 sleepStart = d.SleepStartAt is null ? null :
+                    // 睡眠起止是 bridge 给的 UTC 时刻，这里显式声明 UTC 偏移再转 +8：
+                    // 与 SiteClock.ToLocal 等价，但 DateTimeOffset 链把「这是 UTC」写在了类型里，更不易误改。
                     new DateTimeOffset(d.SleepStartAt.Value, TimeSpan.Zero).ToOffset(TimeSpan.FromHours(8)).ToString("HH:mm"),
                 sleepEnd = d.SleepEndAt is null ? null :
                     new DateTimeOffset(d.SleepEndAt.Value, TimeSpan.Zero).ToOffset(TimeSpan.FromHours(8)).ToString("HH:mm"),
@@ -305,7 +314,9 @@ public static class HealthApi
                     var sync = scope.ServiceProvider.GetRequiredService<HealthSyncService>();
                     await sync.SyncAllAsync();
                 }
-                catch { /* 异步触发失败不影响 webhook 响应 */ }
+                catch (Exception ex) { /* 异步触发失败不影响 webhook 响应 */
+                logger.LogWarning(ex, "webhook 触发后台全量同步失败");
+            }
             });
             return ApiKit.Ok();
         }).AllowAnonymous();

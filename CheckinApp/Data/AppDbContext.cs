@@ -56,6 +56,24 @@ public partial class AppDbContext : DbContext
     {
         m.Entity<RolePermission>(e => e.HasKey(x => new { x.RoleId, x.PermissionId }));
 
+        // ---------- 情侣四表索引（2026-12-04 中期整理补）----------
+        // 这四张表从 2026-11-02 建表起就没有任何索引（OnModelCreating 里零配置、迁移里也搜不到），
+        // 而它们的查询全是「按用户 + 按时间范围」的高频读：
+        //   心情 / 排便：CoupleApi 的列表、按月筛选、统计；
+        //   提问：双方互问 + 状态筛选 + 分页；
+        //   月度总结：按 Month 倒序取最近 60 条。
+        // 数据量小的时候看不出来，攒到几千行就是每次打开情侣空间都全表扫一遍。
+        // 索引列严格对应实际 WHERE / ORDER BY 里的字段，不做多余的复合索引。
+        m.Entity<MoodLog>(e => e.HasIndex(x => new { x.UserId, x.Date }));
+        m.Entity<PoopLog>(e => e.HasIndex(x => new { x.UserId, x.At }));
+        m.Entity<CoupleQuestion>(e =>
+        {
+            // 提问是双向的：「我问的」与「问我的」都会查，两个方向各给一个索引
+            e.HasIndex(x => new { x.FromUserId, x.CreatedAt });
+            e.HasIndex(x => new { x.ToUserId, x.CreatedAt });
+        });
+        m.Entity<CoupleMonthlySummary>(e => e.HasIndex(x => new { x.Month, x.IsFinal }));
+
         m.Entity<User>(e =>
         {
             e.HasIndex(x => x.Username).IsUnique();

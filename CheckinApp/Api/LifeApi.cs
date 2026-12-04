@@ -616,7 +616,7 @@ public static class LifeApi
         });
 
         // 学期起始 + 节次时间配置
-        co.MapPut("/settings", (CourseSettingsReq req, AppDbContext db, HttpContext ctx) =>
+        co.MapPut("/settings", (CourseSettingsReq req, AppDbContext db, HttpContext ctx, CurrentUser me) =>
         {
             if (req.SemesterStart is not null)
             {
@@ -632,6 +632,14 @@ public static class LifeApi
 
             if (req.Periods is not null)
             {
+                // 【2026-12-04 中期整理修】节次时间是**全校统一**的配置（一套课表节次表，
+                // 全校按同一套排课），存全局 AppSetting 本身合理；
+                // 但原来任何 courses.use 用户（普通角色默认包里就有）都能改 —— 他改一次，
+                // **全站所有人的课表显示都跟着变**，而受害者完全看不出是哪里来的。
+                // 全局配置的写入必须只有管理员能做；学期起始日那一项是按用户的（SemesterService 走 uid），
+                // 所以不在这个限制里，普通用户仍可改自己的。
+                if (!me.Has("admin.users"))
+                    throw new ApiBadRequest("课表节次是全校统一的配置，只有管理员能修改");
                 var slots = new List<PeriodSlot>();
                 foreach (var p in req.Periods)
                 {

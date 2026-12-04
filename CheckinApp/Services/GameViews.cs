@@ -52,10 +52,20 @@ public static class GameViews
             }
         }
 
+        // 【2026-12-04 中期整理修】旁观者口径统一：网页 Play 页明确支持旁观（状态文案里有
+        //   「你在旁观这一局」），所以旁观是**功能**不是漏洞；但旁观者不该拿到两样东西：
+        //   · code —— 房间码拿到就能 POST /join 闯进对局；
+        //   · opponentOnline —— 对方是否在线属于隐私。
+        //   棋盘与棋局（state / moves）仍然可见 —— 旁观本来就是看人下棋，
+        //   而暗子已由 ArmyChessRules/FanqiRules 的 BuildState 做了视角过滤。
+        //   这样网页与 API 口径一致，不必在两处各写一套围栏。
+        var canJoinNow = r.Status == "waiting" && mySide == 0 && r.GuestUserId is null && r.AiLevel == 0;
+        var isBystander = mySide == 0 && !canJoinNow;
+
         return new
         {
             id = r.Id,
-            code = r.Code,
+            code = isBystander ? "" : r.Code,
             gameKey = r.GameKey,
             status = r.Status,
             hostSide = r.HostSide,
@@ -85,9 +95,9 @@ public static class GameViews
             mySide,
             myName,
             opponentName = isAi ? "AI" : oppName,
-            opponentOnline = isAi || (oppSeen is not null && (now - oppSeen.Value).TotalSeconds < 20),
+            opponentOnline = !isBystander && (isAi || (oppSeen is not null && (now - oppSeen.Value).TotalSeconds < 20)),
             myTurn = r.Status == "playing" && mySide != 0 && r.Turn == mySide,
-            canJoin = r.Status == "waiting" && mySide == 0 && r.GuestUserId is null && r.AiLevel == 0,
+            canJoin = canJoinNow,
             rebuild,
             state,
             createdAt = ApiKit.StampUtc(r.CreatedAt),

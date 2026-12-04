@@ -23,7 +23,8 @@ public static class BanksApi
         // ---------- 列表 ----------
         g.MapGet("", (HttpContext ctx, [FromServices] IWebHostEnvironment env) =>
         {
-            var root = Path.Combine(env.ContentRootPath, "data", "banks");
+            // 大小写兼容由 BankStore.DataRoot 负责（Linux 区分大小写，见那里的注释）
+            var root = BankStore.BanksRoot(env.ContentRootPath);
             var items = new List<BankManifest>();
 
             if (Directory.Exists(root))
@@ -48,6 +49,11 @@ public static class BanksApi
         // ---------- 单题库 ----------
         g.MapGet("/{bankId}", (string bankId, HttpContext ctx, [FromServices] IWebHostEnvironment env) =>
         {
+            // 路径参数先过白名单：BankDir 也会兜一道，这里只是把「非法 ID」翻译成体面的 400
+            // 而不是 500（BankDir 抛 ArgumentException 会变成未处理异常）。
+            if (!BankStore.IsValidId(bankId))
+                return ApiKit.Err("题库 ID 不合法", 400);
+
             var idx = BankStore.Load(env.ContentRootPath, bankId);
             if (idx.CurrentManifest is not { } current)
                 return ApiKit.Err("这个题库还没有发布", 404);

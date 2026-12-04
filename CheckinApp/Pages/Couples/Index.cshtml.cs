@@ -56,10 +56,16 @@ public class IndexModel(AppDbContext db, CurrentUser me, CoupleScope couple) : P
         SettingStartDate = Setting.StartDate;
         DaysTogether = (DateTime.Today - Setting.StartDate.Date).Days + 1;
 
-        Notes = _db.LoveNotes.Include(n => n.FromUser)
-            .OrderByDescending(n => n.CreatedAt)
-            .Take(50)
-            .ToList();
+        // 【2026-12-04 中期整理修】原来这里漏了属主过滤（同页经期/心情都过滤了，只有 Notes 漏）：
+        // 任何拿到 couples.view 的人都能读到全站所有小纸条。按情侣域成员过滤。
+        {
+            var noteUids = _couple.MemberUids();
+            Notes = _db.LoveNotes.Include(n => n.FromUser)
+                .Where(n => noteUids.Contains(n.FromUserId))
+                .OrderByDescending(n => n.CreatedAt)
+                .Take(50)
+                .ToList();
+        }
 
         // 最近的每年重复纪念日
         var today = DateTime.Today;

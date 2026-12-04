@@ -157,21 +157,50 @@ public class RegisterModel(
 
         try
         {
+            // 【2026-12-04 中期整理修】建号 + 标记邀请码必须是原子的。
+            // 原来是「先查邀请码没被用过 → 建号 → 再标记已用」，两步之间没有任何原子性：
+            // 两个并发请求都能通过第一次检查，然后各自建号、各自标记 ——
+            // 结果是**一个邀请码注册出两个账号**。邀请制是本站唯一的注册入口（≤10 人），
+            // 一码多人会直接破坏这个前提。
+            // 原来那句注释「唯一索引兜底」是错的：唯一索引建在 Code 列上，
+            // 防的是「同名用户」，防不住「同码复用」（两个请求用户名不同就不撞索引）。
+            // 正确做法：标记邀请码用**条件更新**（WHERE Id=@id AND UsedAt IS NULL）并检查影响行数 ——
+            // UPDATE 在 SQLite 里是原子的，只有一个请求能抢到；抢不到的那个整体回滚，不留半个账号。
+            await using var tx = await _db.Database.BeginTransactionAsync();
+
             _db.Users.Add(user);
             await _db.SaveChangesAsync();
+
+            var claimed = await _db.Invitations
+                .Where(i => i.Id == invite.Id && i.UsedAt == null && !i.Revoked)
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(i => i.UsedAt, DateTime.UtcNow)
+                    .SetProperty(i => i.UsedByUserId, user.Id));
+
+            if (claimed == 0)
+            {
+                // 邀请码被并发抢走了：整个事务回滚，刚建的用户一起消失
+                await tx.RollbackAsync();
+                _db.Entry(user).State = EntityState.Detached;
+                IssueForm();
+                Error = "这个邀请码刚刚被别人用掉了，请找管理员要一个新的。";
+                return Page();
+            }
+
+            await tx.CommitAsync();
         }
         catch (DbUpdateException)
         {
-            // 并发下两个请求同名 / 同码：唯一索引兜底，转成人话
+            // 并发下两个请求同名：唯一索引兜底（这一条是真的在防同名），转成人话
             _db.Entry(user).State = EntityState.Detached;
             IssueForm();
             Error = "用户名刚被别人用了，换一个再试。";
             return Page();
         }
 
+        // 上面已在事务里用条件更新标记过，这里同步一下内存对象（后续日志/跳转不再读 invite 的这两个字段）
         invite.UsedAt = DateTime.UtcNow;
         invite.UsedByUserId = user.Id;
-        await _db.SaveChangesAsync();
 
         _logger.LogInformation("注册提交：{User} role={Role} invite={Code} ip={Ip}",
             user.Username, invite.Role?.Name ?? invite.RoleId.ToString(), normalized, ip);

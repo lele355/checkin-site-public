@@ -167,6 +167,22 @@ builder.Services.AddScoped<AiActionExecutor>();
 // 邮件模块（M7）：授权码加密 + IMAP 同步 + 后台定时拉取。
 // 授权码加密密钥放环境变量 EMAIL_MASTER_KEY 或 appsettings.Local.json，绝不进 git。
 builder.Services.Configure<EmailOptions>(builder.Configuration.GetSection("Email"));
+
+// 【2026-12-04 中期整理】邮箱授权码密钥守卫：没配就拒绝启动。
+// 原来 EmailCrypto 有个源码兜底密钥，没配也照跑 —— 属于「配置漏了不报错、出事那天才发现」
+// 的 insecure default。授权码等于邮箱的万能钥匙，密钥必须是真随机且不进 git。
+// 2026-12-04 已在线上配好（/etc/checkin/email-master-key 经 systemd EnvironmentFile 注入）。
+// 开发环境若暂时没配，用 Email:AllowMissingKey=true 显式放行（仅 Development 生效）。
+{
+    var emailOpt = new EmailOptions();
+    builder.Configuration.GetSection("Email").Bind(emailOpt);
+    var allowMissing = builder.Configuration["Email:AllowMissingKey"] == "true"
+                     && builder.Environment.IsDevelopment();
+    if (!EmailCrypto.HasKey(emailOpt) && !allowMissing)
+        throw new InvalidOperationException(
+            "未配置邮箱授权码加密密钥。请设置环境变量 EMAIL_MASTER_KEY，或在 appsettings.Local.json 里配 Email:MasterKey。" +
+            "（仅本地开发可临时加 Email:AllowMissingKey=true 放行）");
+}
 builder.Services.AddSingleton<EmailCrypto>();
 builder.Services.AddScoped<EmailSyncService>();
 

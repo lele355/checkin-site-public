@@ -29,6 +29,9 @@ public class HealthSyncService(AppDbContext db, IHttpClientFactory httpFactory, 
                 }
             }
             if (data.TryGetProperty("epoch_s", out var e) && e.ValueKind == JsonValueKind.Number)
+                // 【刻意不统一】bridge 协议给的是 Unix 秒（无时区歧义），这里显式按 +8 取「业务日」——
+                // 与站点其它地方用 SiteClock.ToLocal 同口径，但 Unix 秒转 DateTimeOffset 的链条更直接，
+                // 改成 ToLocal 反而要先造一个 DateTime 再 SpecifyKind，多一次无意义的转换。
                 return DateTimeOffset.FromUnixTimeSeconds(e.GetInt64()).ToOffset(TimeSpan.FromHours(8)).Date;
         }
         return DateTime.TryParse(ts, out var t) ? t.Date : DateTime.MinValue;
@@ -137,6 +140,45 @@ public class HealthSyncService(AppDbContext db, IHttpClientFactory httpFactory, 
             var touched = new Dictionary<DateTime, HealthDaily>();
             var touchedHours = new Dictionary<(DateTime, int), HealthHourly>();
             var maxCollected = binding.SyncCursor;
+            // 【2026-12-04 中期整理修】workouts 归零只做一次/天：原来每收到一条 workouts 观测就清一次，
+            // 于是「一天练 3 次」最终只记 1 次（清→1→清→1→清→1）。
+            // 用这个集合记住「这一天本轮已经归零过了」，首次命中才清。
+            var workoutsZeroed = new HashSet<DateTime>();
+
+            // 【2026-12-04 中期整理修】forceLookback（手动同步）会把同一批采样点重新送一遍，
+            // 而小时聚合是**增量加权累加**：
+            //     h.HrAvg = (h.HrAvg * h.HrPoints + v) / (h.HrPoints + 1); h.HrPoints++;
+            // 于是同一天手动同步两次 → 同一批点被累加两遍 → HrPoints 翻倍、均值被拉向新样本、
+            // HrMin/HrMax 可能被错误收窄。**数据是静默损坏的，用户看不出来**。
+            // 日汇总那边作者专门做了重放归零（WorkoutCount），小时聚合漏了。
+            // 修法：先把「本轮会重放到的日期」的已有小时行清零，再正常累加 ——
+            // 只清本轮真会写到的日期（从 records 里先扫一遍收集），不误伤更早的历史。
+            if (forceLookback)
+            {
+                var replayDates = new HashSet<DateTime>();
+                foreach (var row in records.EnumerateArray())
+                {
+                    var d = row.GetProperty("domain").GetString() ?? "";
+                    if (d is not ("heart_rate" or "spo2")) continue;
+                    var dd = RowDate(d, row.GetProperty("data"), row.GetProperty("ts").GetString() ?? "");
+                    if (dd != DateTime.MinValue) replayDates.Add(dd.Date);
+                }
+                if (replayDates.Count > 0)
+                {
+                    var dateList = replayDates.ToList();
+                    await db.HealthHourlies
+                        .Where(x => x.BindingId == binding.Id && dateList.Contains(x.Date))
+                        .ExecuteUpdateAsync(s => s
+                            .SetProperty(x => x.HrAvg, 0.0)
+                            .SetProperty(x => x.HrMin, 0.0)
+                            .SetProperty(x => x.HrMax, 0.0)
+                            .SetProperty(x => x.HrPoints, 0)
+                            .SetProperty(x => x.Spo2Avg, 0.0)
+                            .SetProperty(x => x.Spo2Min, 0.0)
+                            .SetProperty(x => x.Spo2Max, 0.0)
+                            .SetProperty(x => x.Spo2Points, 0), ct);
+                }
+            }
 
             foreach (var row in records.EnumerateArray())
             {
@@ -196,7 +238,7 @@ public class HealthSyncService(AppDbContext db, IHttpClientFactory httpFactory, 
                     }
                     touched[date] = day;
                 }
-                if (domain == "workouts") day.WorkoutCount = 0;   // 重放时先归零再累计，避免翻倍
+                if (domain == "workouts" && workoutsZeroed.Add(date)) day.WorkoutCount = 0;   // 重放时先归零再累计，避免翻倍
                 Merge(day, domain, data);
 
                 // RawJson：按域合并当日原始 payload（新指标兜底）

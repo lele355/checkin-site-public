@@ -75,17 +75,30 @@ public static class EmailApi
             return ApiKit.Ok(new { syncDays = readInt("email.sync-days", 7), syncCount = readInt("email.sync-count", 40) });
         });
 
-        g.MapPost("/settings", (SyncScopeReq req, AppDbContext db, HttpContext ctx) =>
+        g.MapPost("/settings", (SyncScopeReq req, AppDbContext db, HttpContext ctx, CurrentUser me) =>
         {
-            void write(string key, int val, int def)
+            // 【2026-12-04 中期整理修】加上限：原来只判 val > 0，没有任何上限 ——
+            // 任何 email.use 用户（普通角色默认包里有）发一个 SyncCount=100000，服务端就按这个数
+            // 构造 UID 列表去拉邮件，2G 小机器直接 OOM；而这个设置是**全局** AppSetting，
+            // 他改一次全站所有账号的同步都按 10 万封跑。
+            // 同文件单账号那条（下面 Math.Clamp(…, 0, 500)）一直是有上限的，全局这条漏了。
+            // 上下限与邮件本地存储上限（EmailSyncService.MaxStoredMessages = 100）保持一致：
+            // 同步得再多，库里也只留最新 100 封。
+            // 【2026-12-04 中期整理修】这两个键是**全站默认值**（账号自己的 SyncDays/SyncCount 优先，
+            // 没设才回落到它们）。任何 email.use 用户改一次，全站所有没单独设置的账号都跟着变。
+            // 全局默认的写入只有管理员能做；普通用户改自己的邮箱同步范围走
+            // PATCH /accounts/{id}（那是按账号存的，已在下方 Math.Clamp(…, 0, 500)）。
+            if (!me.Has("admin.users"))
+                throw new ApiBadRequest("邮箱同步范围是全站默认值，只有管理员能修改");
+            void write(string key, int val, int def, int max)
             {
-                var v = val > 0 ? val : def;
+                var v = Math.Clamp(val > 0 ? val : def, 1, max);
                 var row = db.AppSettings.FirstOrDefault(x => x.Key == key);
                 if (row is null) db.AppSettings.Add(new AppSetting { Key = key, Value = v.ToString() });
                 else row.Value = v.ToString();
             }
-            write("email.sync-days", req.SyncDays ?? 0, 7);
-            write("email.sync-count", req.SyncCount ?? 0, 40);
+            write("email.sync-days", req.SyncDays ?? 0, 7, 90);
+            write("email.sync-count", req.SyncCount ?? 0, 40, EmailSyncService.MaxStoredMessages);
             db.SaveChanges();
             return ApiKit.Ok();
         });

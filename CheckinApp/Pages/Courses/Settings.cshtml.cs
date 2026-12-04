@@ -72,8 +72,9 @@ public class SettingsModel(AppDbContext db, CurrentUser me) : PageModel
     /// <param name="show">1 = 显示，0 = 只看本周。用 int 而不是 bool：bool 模型绑定只认 true/false。</param>
     public IActionResult OnPostToggleOffWeek(int show = 0)
     {
-        if (_me.UserId is null) return RedirectToPage("/Login");
-        var setting = _db.AppSettings.FirstOrDefault(s => s.Key == ShowOffWeekKey);
+        if (_me.UserId is not int uid) return RedirectToPage("/Login");
+        // 写到个人键（原来是全局，A 改一次全站跟着变）
+        var setting = _db.AppSettings.FirstOrDefault(s => s.Key == IndexModel.ShowOffWeekUserKey(uid));
         var val = show != 0 ? "1" : "0";
         if (setting is null)
             _db.AppSettings.Add(new AppSetting { Key = ShowOffWeekKey, Value = val });

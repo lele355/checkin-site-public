@@ -26,7 +26,13 @@ public class IndexModel(AppDbContext db, CurrentUser me) : PageModel
     ];
 
     /// <summary>设置键：是否把「本周不上」的课程以虚化形式画出来</summary>
+    ///
+    /// 【2026-12-04 中期整理修】这个开关是**个人显示偏好**（有人想看非本周的课、有人嫌乱），
+    /// 原来却存全局 AppSetting —— A 改一次，全站所有人的课表显示都跟着变。
+    /// 改成按用户存（），读时优先用户级、回落全局旧值当默认，
+    /// 向后兼容已有的全局设置。
     public const string ShowOffWeekKey = "courses.show-offweek";
+    public static string ShowOffWeekUserKey(int uid) => $"user:{uid}:{ShowOffWeekKey}";
 
     public const int DayCount = 7;        // 星期数
 
@@ -75,8 +81,11 @@ public class IndexModel(AppDbContext db, CurrentUser me) : PageModel
         // 那套配对拼出来的时段就是错的，和 App 端逐节显示的时间对不上。
         Periods = CoursesConfig.Load(_db);
 
-        // 「显示非本周课程」开关：没设置过按开处理（看不到课会以为丢了）
-        var offSetting = _db.AppSettings.FirstOrDefault(s => s.Key == ShowOffWeekKey);
+        // 「显示非本周课程」开关：没设置过按开处理（看不到课会以为丢了）。个人偏好优先，回落全局默认
+        var offSetting = _me.UserId is int _u0
+            ? _db.AppSettings.FirstOrDefault(s => s.Key == ShowOffWeekUserKey(_u0))
+            : null;
+        offSetting ??= _db.AppSettings.FirstOrDefault(s => s.Key == ShowOffWeekKey);
         ShowOffWeek = offSetting is null || offSetting.Value != "0";
 
         // 只取当前学期的课：切到上学期就该看到上学期的课表，而不是所有学期的课叠在一起
@@ -165,8 +174,9 @@ public class IndexModel(AppDbContext db, CurrentUser me) : PageModel
     /// </param>
     public IActionResult OnPostToggleOffWeek(int? week, int show = 0)
     {
-        if (_me.UserId is null) return RedirectToPage("/Login");
-        var setting = _db.AppSettings.FirstOrDefault(s => s.Key == ShowOffWeekKey);
+        if (_me.UserId is not int uid) return RedirectToPage("/Login");
+        // 写到个人键（不覆盖全局默认，别人看到的还是默认值）
+        var setting = _db.AppSettings.FirstOrDefault(s => s.Key == ShowOffWeekUserKey(uid));
         var val = show != 0 ? "1" : "0";
         if (setting is null)
             _db.AppSettings.Add(new AppSetting { Key = ShowOffWeekKey, Value = val });

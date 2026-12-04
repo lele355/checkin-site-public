@@ -431,34 +431,6 @@ Console.WriteLine("[9] AI 红线：有合法着必出着（枚举局面）");
     T("AI 红线全过", redlineOk == redlineTotal, $"{redlineOk}/{redlineTotal}");
 }
 
-// ---------------- 10. 飞行棋 AI 红线抽测（Think 非空且合法） ----------------
-Console.WriteLine("[10] 飞行棋 AI 红线抽测");
-{
-    int ok = 0, total = 0;
-    for (var roll = 1; roll <= 6; roll++)
-    {
-        total++;
-        // p0 起飞后走到 pos3；p1..p3 在机场；末尾一条本座 roll = 骰点
-        var evs = new List<GameEvent>
-        {
-            new() { t = "move", s = 1, p = 0, v = 6 },
-            new() { t = "move", s = 1, p = 0, v = 3 },
-            new() { t = "roll", s = 1, v = roll },
-        };
-        var r = new GameRoom { Code = "TEST01", GameKey = "ludo", Turn = 1, Status = "playing", HostUserId = 1, AiLevel = 0 };
-        if (!LudoRules.HasAnyValidMove(evs, 1, roll)) { ok++; continue; }
-        var think = LudoRules.Think(evs, 1, 1, r);
-        if (think is null) { Console.WriteLine($"  FAIL  ludo roll={roll} 有着却 null"); continue; }
-        try
-        {
-            LudoRules.ValidateMove(evs, r, 1, think.Value);
-            ok++;
-            Console.WriteLine($"  PASS  ludo roll={roll} Think 合法 {think.Value.GetRawText()}");
-        }
-        catch (Exception e) { Console.WriteLine($"  FAIL  ludo roll={roll} Think 被拒 {e.Message}"); }
-    }
-    T("飞行棋 Think 红线（roll 1-6）", ok == total, $"{ok}/{total}");
-}
 
 Console.WriteLine($"\n== 结果：{pass} 通过 / {fail} 失败 ==");
 Environment.Exit(fail);

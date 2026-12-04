@@ -85,6 +85,9 @@ public static class PermissionCatalog
         ["games"]       = "小游戏",
         ["calc"]        = "计算器",
         ["health"]      = "健康",
+        // 【2026-12-04 中期整理补】practice 模块是 2.25.0 刷题模块加的，All 里有 practice.use，
+        // 这里却漏了 —— 权限矩阵/API Key 勾选界面的分组名会直接甩出原始 code "practice"。
+        ["practice"]    = "刷题",
     };
 
     /// <summary>权限码 → 短中文名（工作台徽标等展示用，别把 code 原文甩给用户）</summary>
@@ -111,5 +114,11 @@ public static class PermissionCatalog
         ["email.use"]       = "邮件",
         ["notify.use"]      = "通知",
         ["games.use"]       = "小游戏",
+        // 【2026-12-04 中期整理补】下面 4 个都在 All 里但 PermLabels 漏了，
+        // ApiKit.permissionLabels 找不到就回落到 code 原文甩给 App / 勾选界面：
+        ["board.moderate"]  = "留言管理",
+        ["calc.use"]        = "计算器",
+        ["practice.use"]    = "刷题",
+        ["admin.banks"]     = "题库发布",
     };
 }

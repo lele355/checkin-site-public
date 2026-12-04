@@ -53,7 +53,7 @@ public class IndexModel(AppDbContext db, CurrentUser me, CoupleScope couple) : P
 
         // 按日计数（北京时间日期分组）
         DayCounts = Rows
-            .GroupBy(x => (x.R.UserId, Day: x.R.At.AddHours(8).Day))
+            .GroupBy(x => (x.R.UserId, Day: SiteClock.ToLocal(x.R.At).Day))
             .ToDictionary(g => g.Key, g => g.Count());
     }
 
@@ -69,6 +69,9 @@ public class IndexModel(AppDbContext db, CurrentUser me, CoupleScope couple) : P
 
     public IActionResult OnPostDelete(int id)
     {
+        // 【2026-12-04 中期整理补】登录身份断言：与本页 OnPostTap 保持一致的防御深度。
+        // 类级 [Authorize] 已挡住未登录，这里补上是为口径统一 —— 站内所有 handler 都先断言再干活。
+        if (_me.UserId is not int uid) return RedirectToPage("/Login");
         var uids = _couple.MemberUids();
         var r = _db.PoopLogs.FirstOrDefault(x => x.Id == id && uids.Contains(x.UserId));
         if (r is not null) { _db.PoopLogs.Remove(r); _db.SaveChanges(); }

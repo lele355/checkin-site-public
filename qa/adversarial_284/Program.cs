@@ -8,10 +8,13 @@
 //   B3 翻棋阵营未定只能翻 → Think 必给翻子着；走子被拒文案
 //   B4 翻棋阵营未定且无可翻 → Think=null 不崩；Judge blocked 判负
 //   B5 翻棋已定阵营一方只剩军旗+地雷 → annihilate 判负；劣势方 Think 不崩
-//   B6 飞行棋四机全在场但骰点全不合法 → Think=null 不崩（合法空过）
-//   B7 飞行棋唯一可动机 → Think 必返回该机
-//   B8 飞行棋「归巢」优先（偏差③行为固化：归巢 > 起飞 > 撞子）
-//   B9 翻棋/飞行棋 随机对局红线压测：有合法操作必出着且被 ValidateMove 接受
+//   B9 翻棋 随机对局红线压测：有合法操作必出着且被 ValidateMove 接受
+//
+// 【2026-12-04 中期整理】原 B6/B7/B8 三段飞行棋用例与 LudoMarch 摆位工具已移除：
+//   飞行棋（ludo）已在 2026-11-12 整体下线（迁移 RemoveLudoMultiSeat，GameCatalog 里没有 ludo），
+//   Services/LudoRules.cs 不复存在，引用它的测试自然编译不过 —— 留着死代码会让整套对抗回归
+//   永远跑不起来（退出码非 0 会被误读成"测试失败"而不是"没编过"）。
+//   若日后飞行棋回归，先恢复 LudoRules.cs 再把三段用例从 git 历史里捡回来。
 // 用法：dotnet run（退出码 = 失败数，0 = 全绿）
 using System.Text.Json;
 using CheckinApp.Api;
@@ -51,42 +54,6 @@ const string DIV = ArmyChessRules.RANK_DIVISION;
 
 JsonElement MoveReq(int fx, int fy, int tx, int ty) => JsonSerializer.SerializeToElement(new { fx, fy, tx, ty });
 
-// ---------------- 飞行棋摆位工具：BFS 求掷骰序列（跳4/飞12 由 ApplyMove 确定性消化；不许误撞已摆棋子） ----------------
-List<GameEvent> LudoMarch(List<GameEvent> prior, int side, int piece, int targetPos)
-{
-    var baseBoard = LudoRules.Replay(prior);
-    var start = baseBoard[side, piece];
-    var prev = new Dictionary<int, (int from, int roll)>();
-    var q = new Queue<int>();
-    q.Enqueue(start);
-    var seen = new HashSet<int> { start };
-    while (q.Count > 0)
-    {
-        var cur = q.Dequeue();
-        if (cur == targetPos) break;
-        for (var roll = 1; roll <= 6; roll++)
-        {
-            var b = (int[,])baseBoard.Clone();
-            b[side, piece] = cur;
-            var before = (int[,])b.Clone();
-            LudoRules.ApplyMove(b, side, piece, roll);
-            var hitOther = false;
-            for (var s = 0; s < 5 && !hitOther; s++)
-                for (var p = 0; p < LudoRules.PiecesPerSide; p++)
-                    if (!(s == side && p == piece) && b[s, p] != before[s, p]) { hitOther = true; break; }
-            if (hitOther) continue;   // 摆位不允许误撞先摆的棋子
-            var nxt = b[side, piece];
-            if (seen.Add(nxt)) { prev[nxt] = (cur, roll); q.Enqueue(nxt); }
-        }
-    }
-    if (targetPos != start && !prev.ContainsKey(targetPos))
-        throw new InvalidOperationException($"到不了 pos={targetPos}（side={side} piece={piece} start={start}）");
-    var rolls = new List<int>();
-    var c = targetPos;
-    while (c != start) { var (f, r) = prev[c]; rolls.Add(r); c = f; }
-    rolls.Reverse();
-    return rolls.Select(r => new GameEvent { t = "move", s = side, p = piece, v = r }).ToList();
-}
 
 // ============================================================
 // A1 连续翻同色被对方翻断不重置（文档二：本玩家上一次翻出的颜色）
@@ -406,93 +373,7 @@ Console.WriteLine("[B5] 翻棋歼灭可动子判定 + 劣势方 Think 不崩");
 }
 
 // ============================================================
-// B6 飞行棋四机全在场但骰点全不合法 → Think=null 不崩
-// ============================================================
-Console.WriteLine("[B6] 飞行棋四机全在场但骰点全不合法 → Think=null 不崩");
-{
-    var r = Room(1, "ludo");
-    // a) 四机全在机库、骰点≠6
-    var evs = new List<GameEvent> { new() { t = "roll", s = 1, v = 3 } };
-    JsonElement? think = null; var crash = "";
-    try { think = LudoRules.Think(evs, 1, 2, r); } catch (Exception e) { crash = e.Message; }
-    T("四机在机库 骰点3 → Think=null 不崩", crash == "" && think is null, $"crash={crash} t={think?.GetRawText()}");
-    T("HasAnyValidMove=false（合法空过）", !LudoRules.HasAnyValidMove(evs, 1, 3), "");
-
-    // b) 三机已归巢、一机在机库、骰点≠6 → 依然无着
-    var evsB = new List<GameEvent>();
-    evsB.AddRange(LudoMarch(evsB, 1, 0, LudoRules.CenterPos));
-    evsB.AddRange(LudoMarch(evsB, 1, 1, LudoRules.CenterPos));
-    evsB.AddRange(LudoMarch(evsB, 1, 2, LudoRules.CenterPos));
-    var b = LudoRules.Replay(evsB);
-    T("前提：0/1/2 号已归巢、3 号在机库", b[1, 0] == LudoRules.CenterPos && b[1, 3] == -1, $"p0={b[1, 0]} p3={b[1, 3]}");
-    evsB.Add(new GameEvent { t = "roll", s = 1, v = 4 });
-    JsonElement? thinkB = null; crash = "";
-    try { thinkB = LudoRules.Think(evsB, 1, 2, r); } catch (Exception e) { crash = e.Message; }
-    T("三机归巢+机库机 骰点4 → Think=null 不崩（骰点全不合法）", crash == "" && thinkB is null, $"crash={crash} t={thinkB?.GetRawText()}");
-    T("HasAnyValidMove=false", !LudoRules.HasAnyValidMove(evsB, 1, 4), "");
-
-    // c) 对照：同样局面骰点 6 → Think 必给起飞着且合法
-    evsB.RemoveAt(evsB.Count - 1);
-    evsB.Add(new GameEvent { t = "roll", s = 1, v = 6 });
-    var t6 = LudoRules.Think(evsB, 1, 2, r);
-    T("对照 骰点6 → Think 必给起飞着", t6 is not null && t6.Value.GetProperty("p").GetInt32() == 3, $"t={t6?.GetRawText()}");
-    if (t6 is not null)
-    {
-        var mv = LudoRules.ValidateMove(evsB, r, 1, t6.Value);
-        T("起飞着被 ValidateMove 接受", mv.t == "move" && mv.p == 3, $"t={mv.t} p={mv.p}");
-    }
-}
-
-// ============================================================
-// B7 飞行棋唯一可动机 → Think 必返回该机
-// ============================================================
-Console.WriteLine("[B7] 飞行棋唯一可动机 → Think 必返回该机");
-{
-    var r = Room(1, "ludo");
-    var evs = LudoMarch(new List<GameEvent>(), 1, 0, 10);   // 0 号推进到主环 10（其余三机在机库）
-    var b = LudoRules.Replay(evs);
-    T("前提：0 号在主环、其余在机库", b[1, 0] == 10 && b[1, 1] == -1 && b[1, 2] == -1 && b[1, 3] == -1, $"p0={b[1, 0]}");
-    evs.Add(new GameEvent { t = "roll", s = 1, v = 2 });   // 骰点≠6：机库机不可动
-    var mov = LudoRules.MovablePieces(evs, r, 1);
-    T("唯一可动机=0 号", mov.Count == 1 && mov[0] == 0, $"mov=[{string.Join(",", mov)}]");
-    var think = LudoRules.Think(evs, 1, 2, r);
-    T("Think 必返回 0 号", think is not null && think.Value.GetProperty("p").GetInt32() == 0, $"t={think?.GetRawText()}");
-    if (think is not null)
-    {
-        var mv = LudoRules.ValidateMove(evs, r, 1, think.Value);
-        T("唯一着合法", mv.t == "move" && mv.p == 0, $"t={mv.t} p={mv.p}");
-    }
-}
-
-// ============================================================
-// B8 飞行棋「归巢」优先（偏差③行为固化：归巢 > 起飞 > 撞子）
-// ============================================================
-Console.WriteLine("[B8] 飞行棋「归巢」优先（偏差③行为固化）");
-{
-    var r = Room(1, "ludo");
-    // 0 号在航道 52（骰 6 归巢）；1 号在主环 8（骰 6 途经落 14 撞敌机）；
-    // 敌机（side2 0 号）在 14；2/3 号在机库（骰 6 可起飞）
-    var evs = new List<GameEvent>();
-    evs.AddRange(LudoMarch(evs, 1, 0, 52));
-    evs.AddRange(LudoMarch(evs, 1, 1, 8));
-    evs.AddRange(LudoMarch(evs, 2, 0, 14));
-    var b = LudoRules.Replay(evs);
-    T("前提摆位：p0=52(航道) p1=8 敌机=14", b[1, 0] == 52 && b[1, 1] == 8 && b[2, 0] == 14,
-        $"p0={b[1, 0]} p1={b[1, 1]} e0={b[2, 0]}");
-    evs.Add(new GameEvent { t = "roll", s = 1, v = 6 });
-    var mov = LudoRules.MovablePieces(evs, r, 1);
-    T("候选含 归巢/撞子/起飞 三类", mov.Contains(0) && mov.Contains(1) && mov.Contains(2) && mov.Contains(3), $"mov=[{string.Join(",", mov)}]");
-    var think = LudoRules.Think(evs, 1, 2, r);
-    T("Think 选 0 号（归巢 > 起飞 > 撞子）", think is not null && think.Value.GetProperty("p").GetInt32() == 0, $"t={think?.GetRawText()}");
-    if (think is not null)
-    {
-        var mv = LudoRules.ValidateMove(evs, r, 1, think.Value);
-        T("归巢着合法", mv.t == "move" && mv.p == 0, $"t={mv.t} p={mv.p}");
-    }
-}
-
-// ============================================================
-// B9 随机对局红线压测（翻棋 + 飞行棋）
+// B9 随机对局红线压测（翻棋）
 // ============================================================
 Console.WriteLine("[B9] 随机对局红线压测（有合法操作必出着且合法）");
 {
@@ -523,38 +404,6 @@ Console.WriteLine("[B9] 随机对局红线压测（有合法操作必出着且�
         }
     }
     T($"翻棋 30 局红线压测零违规（推进 {stepsF} 步）", badF == 0, $"bad={badF}");
-
-    // 飞行棋 10 局 × 双方随机骰点
-    var badL = 0; var stepsL = 0;
-    for (var g = 0; g < 10; g++)
-    {
-        var r = Room(1, "ludo");
-        var evs = new List<GameEvent>();
-        for (var step = 0; step < 60; step++)
-        {
-            var side = step % 2 == 0 ? 1 : 2;
-            var roll = Random.Shared.Next(1, 7);
-            r.Turn = side;
-            evs.Add(new GameEvent { t = "roll", s = side, v = roll });
-            var can = LudoRules.HasAnyValidMove(evs, side, roll);
-            var think = LudoRules.Think(evs, side, 2, r);
-            if (!can)
-            {
-                if (think is not null) { badL++; Console.WriteLine($"    局{g} 步{step} 无合法着却出着 {think?.GetRawText()}"); }
-                evs.Add(new GameEvent { t = "pass", s = side });
-                continue;
-            }
-            if (think is null) { badL++; Console.WriteLine($"    局{g} 步{step} 有合法着却 null（roll={roll}）"); continue; }
-            try
-            {
-                var ev = LudoRules.ValidateMove(evs, r, side, think.Value);
-                evs.Add(ev);
-                stepsL++;
-            }
-            catch (Exception e) { badL++; Console.WriteLine($"    局{g} 步{step} Think 着被拒：{e.Message}"); }
-        }
-    }
-    T($"飞行棋 10 局红线压测零违规（推进 {stepsL} 步）", badL == 0, $"bad={badL}");
 }
 
 Console.WriteLine();

@@ -34,6 +34,21 @@ public sealed class BankIndex
 /// </summary>
 public static class BankStore
 {
+    /// <summary>
+    /// 题库 ID 白名单：只收「字母/数字/连字符/下划线」，1~32 位。
+    ///
+    /// 【为什么必须有】bankId 来自路由参数（GET /api/v1/banks/{bankId}），
+    /// 未经校验就 Path.Combine 进 data/banks/ 后，攻击者可以用 `../../../etc` 之类的
+    /// 相对路径读到站点外名为 index.json 的文件（Load 走 File.ReadAllText）。
+    /// 虽然只反序列化出 BankManifest 那几个字段、泄露面很窄，但「路径参数直接拼盘」这个
+    /// 模式本身不该存在 —— 入口校验 + BankDir 兜底两道闸，谁漏了另一道还在。
+    /// </summary>
+    private static readonly System.Text.RegularExpressions.Regex IdPattern =
+        new(@"^[A-Za-z0-9_-]{1,32}$", System.Text.RegularExpressions.RegexOptions.Compiled);
+
+    public static bool IsValidId(string? bankId) =>
+        !string.IsNullOrEmpty(bankId) && IdPattern.IsMatch(bankId);
+
     public static readonly JsonSerializerOptions IndexJson = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -42,8 +57,45 @@ public static class BankStore
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
     };
 
+    /// <summary>
+    /// 数据根目录名 —— 大小写必须兼容，详见 <see cref="DataRoot"/>。
+    /// 约定「Data」（与源树、发布包、dotnet 默认项目结构一致）。
+    /// </summary>
+    private const string PreferredDataDirName = "Data";
+
+    /// <summary>
+    /// 解析题库数据根目录，按 <see cref="PreferredDataDirName"/> → "data" 的顺序取第一个真实存在的。
+    ///
+    /// 【为什么不能写死一个名字 —— 2026-12-04 中期整理抓到的线上级隐患】
+    /// Windows/macOS 文件系统大小写不敏感，写死 "data" 或 "Data" 都能跑；
+    /// 但 Linux 线上区分大小写，而这条链上的三处各说各话：
+    ///   · 源树与发布包是 `Data/banks/...`（大写，tar 包里实测 `./Data/banks/809/index.json`）；
+    ///   · 部署脚本 deploy_app.sh 备份/回填的是 `/var/www/checkin/data`（小写，且 `rm -rf` 后回填旧库）；
+    ///   · tar 的 `--exclude=data` 区分大小写，拦不住大写的 Data，于是 Data/banks 被带进了包。
+    /// 结果：线上 `Data/banks` 在、`data/banks` 不在 → Directory.Exists 假 → /api/v1/banks 返回空 items、
+    /// 单题库 404，App 拉不到题库版本、压根不触发下载，**刷题模块整体不可用**（静态 zip 还在，nginx 能直出，
+    /// 但 App 不知道有新版）。
+    /// 与其赌线上到底哪个目录在，不如两个都认 —— 取第一个存在的；都不存在时按 Preferred 建，
+    /// 保证「发版带上大写 Data」与「手工 scp 小写 data」两条运维路径都能用。
+    /// </summary>
+    public static string DataRoot(string contentRoot)
+    {
+        var preferred = Path.Combine(contentRoot, PreferredDataDirName);
+        if (Directory.Exists(preferred)) return preferred;
+        var legacy = Path.Combine(contentRoot, "data");
+        return Directory.Exists(legacy) ? legacy : preferred;
+    }
+
+    /// <summary>题库根目录（所有 bankId 的父目录）。</summary>
+    public static string BanksRoot(string contentRoot) => Path.Combine(DataRoot(contentRoot), "banks");
+
+    /// <summary>题库目录；bankId 非法直接抛 —— 别让脏 ID 悄悄落到文件系统上。</summary>
     public static string BankDir(string contentRoot, string bankId)
-        => Path.Combine(contentRoot, "data", "banks", bankId);
+    {
+        if (!IsValidId(bankId))
+            throw new ArgumentException($"非法的题库 ID：{bankId}", nameof(bankId));
+        return Path.Combine(BanksRoot(contentRoot), bankId);
+    }
 
     public static string DownloadDir(string contentRoot)
         => Path.Combine(contentRoot, "wwwroot", "download", "banks");

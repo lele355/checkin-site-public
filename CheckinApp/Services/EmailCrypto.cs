@@ -26,9 +26,23 @@ public class EmailCrypto(IOptions<EmailOptions> opt)
         // 优先级：环境变量 &gt; 配置 &gt; 开发兜底（小站自用可接受；上线前务必设环境变量）
         var secret = Environment.GetEnvironmentVariable("EMAIL_MASTER_KEY");
         if (string.IsNullOrWhiteSpace(secret)) secret = _opt.MasterKey;
-        if (string.IsNullOrWhiteSpace(secret)) secret = "checkin-dev-email-key";
+        // 【2026-12-04 中期整理修】删掉了源码兜底密钥 "checkin-dev-email-key"，并配启动期校验
+        // （见 Program.cs 的 EmailKeyGuard）：原来「没配就静默用一把写在源码里的公开密钥」
+        // 是典型的 insecure default —— 配置漏了不会报错，只会在出事那天才发现，而那时
+        // data/checkin.db 一旦泄漏（备份外流、目录遍历、任何未来的注入点）就能解出全部用户的邮箱授权码。
+        // 2026-12-04 已完成线上密钥迁移：32 字节随机密钥 → 用旧兜底密钥解出 2 个账号的授权码 →
+        // 新密钥重加密 → 落 /etc/checkin/email-master-key（600 root）经 systemd EnvironmentFile 注入。
+        // 线上有真密钥了，兜底可以安全去掉。
+        if (string.IsNullOrWhiteSpace(secret))
+            throw new InvalidOperationException(
+                "未配置邮箱授权码加密密钥：请设置环境变量 EMAIL_MASTER_KEY 或配置 Email:MasterKey。");
         return SHA256.HashData(Encoding.UTF8.GetBytes(secret));
     }
+
+    /// <summary>启动期校验用：密钥配没配（不抛异常，由 Program.cs 的守卫决定要不要拦）。</summary>
+    public static bool HasKey(EmailOptions opt) =>
+        !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("EMAIL_MASTER_KEY"))
+        || !string.IsNullOrWhiteSpace(opt.MasterKey);
 
     /// <summary>明文授权码 → 密文（入库值）。空串原样返回。</summary>
     public string Encrypt(string plain)

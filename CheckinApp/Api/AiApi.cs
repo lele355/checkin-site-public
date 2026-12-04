@@ -66,7 +66,7 @@ public static class AiApi
 
             // 对话历史（含情侣域：对方的 couple_summary 对话双方可见，2026-11-02 站主规划）
             var coupleUids = db.Users
-                .Where(u => u.IsActive && u.Role.Name == "情侣")
+                .Where(u => u.IsActive && u.Role != null && u.Role.Name == "情侣")
                 .Select(u => u.Id).ToList();
             var history = db.AiMessages.AsNoTracking()
                 .Where(m => m.UserId == uid || (m.CoupleChat && coupleUids.Contains(m.UserId)))
@@ -199,8 +199,15 @@ public static class AiApi
     private static object Pack(AppDbContext db, int uid, AiOptions o)
     {
         var today = DateTime.UtcNow.Date;
-        var rows = db.AiMessages.Where(m => m.UserId == uid)
-            .OrderByDescending(m => m.Id).Take(60).ToList();
+        // 【2026-12-04 中期整理修】原来这里是 ToList() 整行加载 —— AiMessage.ImageData 是 BLOB，
+        // Entities.cs 的注释明明写着「列表查询时不加载这列」，代码却没做到。
+        // 下面只用到 Id/Role/Content/ImageMime/ActionsJson/CreatedAt 六个字段，单图上限 5MB，
+        // 60 条 = 每次请求最多把 300MB 拉进内存；而这个接口是 App 冷启动必调的。
+        // 投影成匿名类型，EF 生成的 SQL 就不含 ImageData 列（同文件 history 查询早就是对的写法）。
+        var rows = db.AiMessages.AsNoTracking().Where(m => m.UserId == uid)
+            .OrderByDescending(m => m.Id).Take(60)
+            .Select(m => new { m.Id, m.Role, m.Content, m.ImageMime, m.CreatedAt, m.ActionsJson })
+            .ToList();
         rows.Reverse();
 
         var items = rows.Select(m => new

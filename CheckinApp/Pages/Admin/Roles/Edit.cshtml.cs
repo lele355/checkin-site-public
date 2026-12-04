@@ -58,10 +58,23 @@ public class EditModel(AppDbContext db) : PageModel
         var selected = (Permissions ?? Array.Empty<string>()).ToHashSet();
         var known = PermissionCatalog.All.Select(p => p.Code).ToHashSet();
 
-        // 同步权限：删旧的，加选中的（只认白名单里的码）
-        _db.RolePermissions.RemoveRange(role.RolePermissions);
+        // 同步权限：只删真正移除的、只加真正新增的（diff，不是「全删再全加」）。
+        //
+        // 【2026-12-04 中期整理修】原来这里写的是 RemoveRange(全部) + Add(选中的) + 一次 SaveChanges。
+        // RolePermission 是复合主键 (RoleId, PermissionId)，EF 的 CommandBatchPreparer 按 EntityState 排序，
+        // Added(0) 排在 Deleted(2) 前面 —— 也就是 INSERT 先于 DELETE 执行。
+        // 于是新旧集合的交集部分（新旧都有的权限，正是最常见的「只勾掉一个复选框」场景）
+        // 会在 DELETE 之前就撞上 UNIQUE constraint failed: RolePermissions.RoleId, RolePermissions.PermissionId，
+        // 整条 SaveChanges 抛 DbUpdateException → 500。等于角色权限编辑功能基本不可用。
+        // 改成 diff 之后：交集部分的行根本不被碰（既不删也不插），冲突无从发生，SQL 也更省。
         var perms = await _db.Permissions.ToListAsync();
-        foreach (var p in perms.Where(p => selected.Contains(p.Code) && known.Contains(p.Code)))
+        var wanted = perms.Where(p => selected.Contains(p.Code) && known.Contains(p.Code)).ToList();
+        var wantedIds = wanted.Select(p => p.Id).ToHashSet();
+        var existing = role.RolePermissions.ToList();
+
+        foreach (var rp in existing.Where(rp => !wantedIds.Contains(rp.PermissionId)))
+            _db.RolePermissions.Remove(rp);
+        foreach (var p in wanted.Where(p => existing.All(rp => rp.PermissionId != p.Id)))
             _db.RolePermissions.Add(new RolePermission { RoleId = id, PermissionId = p.Id });
 
         // 防全站无主：至少要有一个角色保留「用户管理」权限

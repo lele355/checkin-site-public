@@ -286,6 +286,8 @@ namespace CheckinApp.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("Month", "IsFinal");
+
                     b.ToTable("CoupleMonthlySummaries");
                 });
 
@@ -316,9 +318,9 @@ namespace CheckinApp.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("FromUserId");
+                    b.HasIndex("FromUserId", "CreatedAt");
 
-                    b.HasIndex("ToUserId");
+                    b.HasIndex("ToUserId", "CreatedAt");
 
                     b.ToTable("CoupleQuestions");
                 });
@@ -1230,7 +1232,7 @@ namespace CheckinApp.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("UserId");
+                    b.HasIndex("UserId", "Date");
 
                     b.ToTable("MoodLogs");
                 });
@@ -1383,7 +1385,7 @@ namespace CheckinApp.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("UserId");
+                    b.HasIndex("UserId", "At");
 
                     b.ToTable("PoopLogs");
                 });
